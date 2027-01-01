@@ -138,7 +138,9 @@ NOTICE_CODES = ("no_agent_content", "git_unavailable", "exec_bits_unknown", "sym
                 # 2.0.0: `--opinions`
                 "second_opinion",
                 # 2.0.0: the hosts the `model_hosts` setting accepted; the findings about packages themselves an upload leaves out
-                "model_hosts_accepted", "package_findings_not_uploaded")
+                "model_hosts_accepted", "package_findings_not_uploaded",
+                # the files that are not clean UTF-8, each judged in repaired readings too: one notice for the scan
+                "text_not_clean_utf8")
 # 1.37.0: what the advisory check says of itself. Every output shows these, also one that has no list of notices, and none is
 # uploaded to a service that does not take advisory findings
 ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_cache_unused", "advisories_feed_disagrees",
@@ -147,10 +149,11 @@ ADVISORY_NOTICES = ("advisories_live", "advisories_not_looked_up", "advisories_c
 # that does not say so reads as a repository whose calls were all checked
 DELEGATION_NOTICES = ("a2a_caller_unknown", "a2a_policy_missing", "a2a_policy_ignored", "a2a_policy_agent_card_missing")
 # What every output shows, also one that has no list of notices: those of the advisory check, that a server was judged only in
-# part, that the card of a judged agent was not checked, that dependency folders were left out (2.3.0), and those of a delegation
-# policy. All but the first kind are uploaded like any other notice.
+# part, that the card of a judged agent was not checked, that dependency folders were left out (2.3.0), those of a delegation
+# policy, and which files are not clean UTF-8 (2.3.0). All but the first kind are uploaded like any other notice.
 EVERY_OUTPUT_NOTICES = (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
-                         "package_not_inspected", "package_hash_mismatch", "dependency_dir_skipped", *DELEGATION_NOTICES)
+                         "package_not_inspected", "package_hash_mismatch", "dependency_dir_skipped", *DELEGATION_NOTICES,
+                         "text_not_clean_utf8")
 SHIPPED_NOT_KEPT = " more findings of the shipped advisories were not kept"
 
 

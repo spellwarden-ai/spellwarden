@@ -167,6 +167,14 @@ NOT_CAPS = {
                                "verification r6 Z9 extension)",
     ("package", "REPLACEMENT_SHARE"): "the share of bad bytes 1.32.0's text test and D55 allow (a definition of text: a file past "
                                       "it is read as damaged text or kept on 1.32.0's test, never cut; verification r6 Z20)",
+    ("package", "WIDE_UNITS"): "ASCII characters in a row, each beside a zero byte, that make a file UTF-16 text (a definition): a shorter "
+                               "stretch makes no UTF-16 reading; the reading without the NULs holds the same ASCII text "
+                               "(tests/test_text_not_clean.py)",
+    ("package", "PLAIN_RUN"): "ASCII characters in a row, whatever zero bytes stand between them, that tell a mark in front of plain text "
+                              "from UTF-16 text (a definition); both readings of the file are judged either way "
+                              "(tests/test_text_not_clean.py)",
+    ("package", "NOT_CLEAN_SHOWN"): "how many files the notice text_not_clean_utf8 names; the number of all stands in it "
+                                    "(tests/test_text_not_clean.py)",
     ("files", "FILE_MAX"): "the listing's file size limit: agent content over it is the error `unreadable` (exit 2), never a silent "
                            "skip (tests/cli/test_oversize_files.py); a listing cap the engine's cases cannot patch",
     ("files", "LINK_MAX"): "the longest symbolic link target read: PATH_MAX on Linux (a definition)",

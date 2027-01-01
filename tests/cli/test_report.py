@@ -203,7 +203,9 @@ def test_notice_and_error_codes_are_todays_plus_the_closed_lists_of_spec_6_9():
         "references_fork_disabled", "reference_not_judged", "reference_not_pinned", "reference_not_locked", "reference_changed",
         # 2.0.0: `--inspect-packages`
         "packages_fork_disabled", "package_not_inspected", "package_hash_mismatch", "second_opinion",
-        "model_hosts_accepted", "package_findings_not_uploaded")
+        "model_hosts_accepted", "package_findings_not_uploaded",
+        # the files that are not clean UTF-8, one notice for the scan
+        "text_not_clean_utf8")
     assert ERROR_CODES == TODAYS_ERROR_CODES + (
         "connected_config", "connected_key_invalid", "connected_no_credential", "connected_auth", "connected_subscription",
         "connected_ci_key_required", "connected_forbidden", "connected_rate_limited", "connected_unavailable",
@@ -238,9 +240,9 @@ def test_every_output_shows_the_advisory_checks_notices_a_server_not_judged_in_f
 
     assert EVERY_OUTPUT_NOTICES == (*ADVISORY_NOTICES, "probe_not_judged", "a2a_card_not_checked", "reference_not_judged",
                                     "package_not_inspected", "package_hash_mismatch", "dependency_dir_skipped",
-                                    *DELEGATION_NOTICES)
+                                    *DELEGATION_NOTICES, "text_not_clean_utf8")
     for code in ("probe_not_judged", "a2a_card_not_checked", "reference_not_judged", "package_not_inspected", "package_hash_mismatch",
-                 "dependency_dir_skipped", *DELEGATION_NOTICES):
+                 "dependency_dir_skipped", *DELEGATION_NOTICES, "text_not_clean_utf8"):
         assert code not in ADVISORY_NOTICES and not of_advisory_check(code, "any words")
 
 

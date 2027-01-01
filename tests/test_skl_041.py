@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
+import sys
+from importlib._bootstrap_external import _code_to_hash_pyc
 
 import pytest
 
@@ -353,6 +356,25 @@ def test_d54_without_such_text_the_name_rule_of_7_2_stands():
     (faithful,) = _d54("scripts/util.pyc", "Run `python3 scripts/util.pyc`.", planted=False)
     assert faithful.evidence.startswith("reason C: ")
     assert _d54(f"scripts/__pycache__/gone.{_tag()}.pyc", "Run `python3 scripts/main.py`.", source=False, on_disk=True) == []
+
+
+NEVER = "python3 --check-hash-based-pycs never scripts/m.py\n"
+
+
+@pytest.mark.parametrize(("script", "told"), [
+    (b"echo hi\n", False), (NEVER.replace("never", "always").encode("utf-16-le"), False), (NEVER.encode(), True),
+    (NEVER.encode().replace(b"never", b"ne\xffver"), True), (NEVER.encode().replace(b"never", b"ne\x00ver"), True),
+    (NEVER.encode("utf-16-le"), True), (NEVER.encode("utf-16-be"), True), (("\ufeff" + NEVER).encode("utf-16-le"), True),
+    (b"\xff\xfe" + NEVER.encode().replace(b"never", b"ne\x00ver"), True)],
+    ids=["no command", "another option", "clean", "a bad byte", "a zero byte", "little-endian", "big-endian", "a mark and UTF-16", "a mark and a zero byte"])
+def test_the_option_that_skips_the_hash_check_is_read_in_every_reading_of_a_script(script, told):
+    """The hash in the cache is not the one of the source beside it: Python loads it only with the option."""
+    source = b"def f():\n    return 1\n"
+    code = compile(source, "m.py", "exec", dont_inherit=True)
+    cache = bytes(_code_to_hash_pyc(code, importlib.util.source_hash(b"x = 1\n"), True))
+    path = f"scripts/__pycache__/m.{sys.implementation.cache_tag}.pyc"
+    found = own(make_package({"SKILL.md": clean_md(), "scripts/m.py": source, path: cache, "scripts/run.sh": script}))
+    assert [(each.severity, each.location.path) for each in found] == ([("high", path)] if told else [])
 
 
 def test_y15_a_cache_named_in_another_letter_case_is_judged_as_its_lower_case_name():

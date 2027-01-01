@@ -15,6 +15,7 @@ import os
 from collections.abc import Mapping, Sequence
 
 from spellwarden_scan import RuleSet, codeservers
+from spellwarden_scan.package import NOT_CLEAN
 
 from spellwarden_cli import discover, files, framework_code, nested_repositories, run
 from spellwarden_cli.output.attestation import inside
@@ -235,5 +236,7 @@ def look(root: str, scanned: discover.Discovery, settings: Settings, env: Mappin
     before = {(notice.code, notice.path) for notice in (*scanned.notices, *listed.notices)}
     unread += [notice for notice in (*found.notices, *walked.notices, *told)
                if notice.code not in NOT_CARRIED and notice not in odd and (notice.code, notice.path) not in before
-               and notice.path not in ends | hidden and apart_from_items(notice.path)]
+               and notice.path not in ends | hidden and apart_from_items(notice.path)
+               # no path: it names only files judged here, and the scan can have one of its own
+               or notice.code == NOT_CLEAN]
     return Ignored(tuple(sorted(rows)), findings, (*notices, *_limited(unread)), tuple(errors))

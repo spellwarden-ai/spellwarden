@@ -4,9 +4,11 @@ paths. Built once per scan."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
-from functools import cached_property
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from copy import copy
+from dataclasses import dataclass, field, replace
+from functools import cache, cached_property
+from typing import NamedTuple
 
 from spellwarden_scan import bytecode, containers, front_hooks, normalise, page_blocks, pdf_hidden, wrapped
 from spellwarden_scan.deadline import Lines, Meter
@@ -18,6 +20,13 @@ from spellwarden_scan.model import Metadata, ScanNotice
 TEXT_MAX = 10 * 2**20
 TEXT_HEAD = 2**20
 REPLACEMENT_SHARE = 0.05
+# A file that is not clean UTF-8 is read as UTF-16 too when so many ASCII characters in a row each stand beside a zero byte, and a
+# file with a UTF-16 or UTF-32 byte order mark holds plain text when its bytes are so many of them in a row (`_holds_plain`)
+WIDE_UNITS = 8
+PLAIN_RUN = 8
+# The notice of a scan about the files that are not clean UTF-8, and how many of them it names; it gives the number of all
+NOT_CLEAN = "text_not_clean_utf8"
+NOT_CLEAN_SHOWN = 10
 SCRIPT_EXTENSIONS = (".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".ts", ".rb", ".ps1", ".pl")
 SHELL_LANGUAGES = ("sh", "bash", "shell", "zsh", "console")
 CODE_LANGUAGES = SHELL_LANGUAGES + ("python", "js", "javascript", "ts", "typescript", "powershell")
@@ -142,6 +151,9 @@ class CodeBlock:
         """The number of `lines`, worked out once and kept as one number: the readers that only count a block's lines (the fenced
         line sets, a folded block's slice) build no `Lines` for it."""
         return len(split_lines(self.text))
+
+
+_Unit = tuple[TextFile, Sequence[CodeBlock]]  # a file and its code blocks, as one reading has them
 
 
 def prose_script(file: TextFile, blocks: Collection[CodeBlock], *, meter: Meter | None = None) -> TextFile:
@@ -364,6 +376,16 @@ def _before(text: str, content: bytes) -> bool:
 
 
 @dataclass(frozen=True)
+class Reading:
+    """One reading of a file. `kind` says how its bytes were read: `first`, the reading every rule sees; `marked`, the other one
+    of a file with a UTF-16 or UTF-32 byte order mark; and the repaired ones of a file that is not clean UTF-8 (`_repaired`):
+    `utf-16`, `dropped` (without NULs and the bytes that are not UTF-8) and `windows-1252` (without NULs, and each such byte as a
+    letter)."""
+    kind: str
+    text: str
+
+
+@dataclass(frozen=True)
 class _Text:
     """How the bytes of one file or member read (`_read_file`): `text` is the reading the rules judge, `second` the other
     reading of a file that starts with a UTF-16 or UTF-32 byte order mark; both are judged in full. `damaged` and
@@ -371,7 +393,11 @@ class _Text:
     file holds never counts); such a file is named in the notice `text_read_with_errors`. `held_binary` is true when 1.32.0
     held the file as binary: SW-SKL-010 keeps such a file listed executable. `wide` names the encoding of the byte order mark
     (`UTF-16` or `UTF-32`, empty without one) and `wide_first` whether `text` is the wide reading (verification r7, design
-    point 2: the evidence of a finding names the reading it stands in, `reading_notes`)."""
+    point 2: the evidence of a finding names the reading it stands in, `reading_notes`). `repaired` are the further readings of
+    a file that is not clean UTF-8, in their order (`_repaired`); `unmarked` is true when `text` is the UTF-16 reading of a file
+    without a byte order mark, which is no text as UTF-8 (such a file is `held_binary` as well). `quiet` is true for a script that
+    is the text its mark says: it has the reading without zero bytes for a shell alone (`_speaks_to_a_shell`), and is named as not
+    clean only when that reading shows something (`scan._join`)."""
     text: str
     damaged: bool = False
     second: str | None = None
@@ -379,6 +405,9 @@ class _Text:
     held_binary: bool = False
     wide: str = ""
     wide_first: bool = False
+    repaired: tuple[Reading, ...] = ()
+    unmarked: bool = False
+    quiet: bool = False
 
 
 # Verification r7, design point 2 (the orchestrator's decision): a finding that stands only in the second reading of a file with
@@ -393,12 +422,28 @@ DAMAGED_NOTE = ("in a reading with decoding errors: more than 5% of this file's 
 DAMAGED_WIDE_NOTE = ("in the {wide} reading of this file, where more than 5% of the characters do not decode{cause}; save the "
                      "file as UTF-8")
 DAMAGED_CAUSE = ", so the finding can come from those bytes"
+# The same for a finding that stands in a repaired reading (`Reading`), by the kind of the reading
+REPAIRED_NOTES = {
+    "dropped": ("in this file read without the bytes that are not UTF-8 text (line {line} of that reading); save the file as "
+                "UTF-8"),
+    "windows-1252": "in this file read as Windows-1252 (line {line} of that reading); save the file as UTF-8",
+    "utf-16": "in this file read as UTF-16 (line {line} of that reading); save the file as UTF-8",
+}
+# And for one that stands in a clean file and needs such a reading of another: a settings file, a script that is read in
+BESIDE_NOTES = {
+    "dropped": "with another file of the package read without the bytes that are not UTF-8 text; save that file as UTF-8",
+    "windows-1252": "with another file of the package read as Windows-1252; save that file as UTF-8",
+    "utf-16": "with another file of the package read as UTF-16; save that file as UTF-8",
+}
 
 
 def reading_notes(found: _Text) -> tuple[str | None, str | None]:
     """Verification r7, design point 2: the evidence notes of a file's first and second readings, each None when its findings
     need none (a first reading with no decoding errors). `{line}` stands for the finding's line in that reading, and `{cause}`
-    for the clause `scan.noted` adds on a SW-SKL-002 finding only (verification r8 AB5)."""
+    for the clause `scan.noted` adds on a SW-SKL-002 finding only (verification r8 AB5). A first reading that is the UTF-16 one of
+    a file without a mark is named as the repaired reading it is."""
+    if found.unmarked:
+        return REPAIRED_NOTES["utf-16"], None
     if found.second is None:
         return (DAMAGED_NOTE if found.damaged else None), None
     first = DAMAGED_WIDE_NOTE.replace("{wide}", found.wide) if found.damaged and found.wide_first else (
@@ -407,12 +452,118 @@ def reading_notes(found: _Text) -> tuple[str | None, str | None]:
     return first, second.replace("{wide}", found.wide)
 
 
-def _utf8(content: bytes) -> tuple[str, bool]:
-    """`content` as UTF-8 with replacement, and whether it passes the text test: only real decoding errors count, more than
-    `REPLACEMENT_SHARE` of the bytes is too damaged; U+FFFD the file holds never counts (owner decision D55)."""
+def _utf8(content: bytes) -> tuple[str, int]:
+    """`content` as UTF-8 with replacement, and its decoding errors: only real ones count, never U+FFFD the file holds (owner
+    decision D55), so a file is valid UTF-8 when there are none. More than `REPLACEMENT_SHARE` of the bytes is too damaged."""
     text = content.decode("utf-8", errors="replace")
-    errors = text.count("\ufffd") - content.count(b"\xef\xbf\xbd")  # EF BF BD always starts a character: U+FFFD itself
-    return text, not (content and errors > len(content) * REPLACEMENT_SHARE)
+    return text, text.count("\ufffd") - content.count(b"\xef\xbf\xbd")  # EF BF BD always starts a character: U+FFFD itself
+
+
+# An ASCII character as text holds it, and so many of them in a row: each beside a zero byte, behind it (little-endian) or
+# before it (big-endian), or with nothing between them
+_ASCII_TEXT = rb"[\t\n\r\x20-\x7e]"
+_WIDE_STRETCH = re.compile(rb"(?:%b\x00){%d}|(?:\x00%b){%d}" % (_ASCII_TEXT, WIDE_UNITS, _ASCII_TEXT, WIDE_UNITS))
+_PLAIN_STRETCH = re.compile(rb"%b{%d}" % (_ASCII_TEXT, PLAIN_RUN))
+# What stands for a byte that is not UTF-8 in text decoded with `surrogateescape` (U+DC80 to U+DCFF), and what each repaired
+# reading puts there. Windows-1252 leaves five bytes open: Python refuses them, a browser reads the control characters of Latin-1
+_BAD_BYTES = {0xDC00 + byte: byte for byte in range(0x80, 0x100)}
+_OPEN_BYTES = (0x81, 0x8D, 0x8F, 0x90, 0x9D)
+_REPAIRS: dict[str, Mapping[int, str | None]] = {
+    "dropped": dict.fromkeys((0, *_BAD_BYTES)),  # the NULs go too
+    "windows-1252": {0: None, **{escaped: chr(byte) if byte in _OPEN_BYTES else bytes((byte,)).decode("cp1252")
+                                 for escaped, byte in _BAD_BYTES.items()}},
+}
+REPAIRED_KINDS = ("utf-16", *_REPAIRS)  # the kinds of the repaired readings, in the order in which they are judged
+
+
+# For `_holds_plain`: the ranges of a byte that is zero or ASCII text, and of one that is no ASCII; what no text holds, a zero
+# character and the planes without any; and, beside ASCII, the signs that text in Latin letters holds too: their bytes are ASCII
+# text, and no command
+_ZERO_OR_TEXT = ((0, 0), (0x09, 0x0A), (0x0D, 0x0D), (0x20, 0x7E))
+_NO_ASCII = ((0x80, 0xFF),)
+_IN_NO_TEXT = re.compile("[\0\U00040000-\U000dffff]")
+_ANOTHER_TEXT = re.compile("[^\t\n\r -~…•‹›′″‰™─┬┴┼┤═║╔╗╚✨❌❓❗⭐]")
+
+
+@cache
+def _by_their_bytes() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """The characters that have a byte which is no ASCII, and none that is a control character; and stretches of those whose bytes
+    are zero or ASCII text: ASCII itself, and the ones that a reader of bytes takes for two ASCII characters, or for one in the
+    other byte order."""
+    def of(high: tuple[tuple[int, int], ...], low: tuple[tuple[int, int], ...]) -> str:
+        return "".join(f"\\u{byte:02x}{start:02x}-\\u{byte:02x}{end:02x}"
+                       for first, last in high for byte in range(first, last + 1) for start, end in low)
+
+    bad = of(_NO_ASCII, (*_ZERO_OR_TEXT, *_NO_ASCII)) + of(_ZERO_OR_TEXT, _NO_ASCII)
+    return (re.compile(f"[{bad}\U00010000-\U0010ffff]+"),
+            re.compile(f"[{of(_ZERO_OR_TEXT, _ZERO_OR_TEXT)}]{{{PLAIN_RUN // 2},}}"))
+
+
+def _holds_plain(content: bytes, marked: str, codec: str) -> bool:
+    """Whether the bytes of a file with a mark are plain text too, for a reader that knows no mark and skips zero bytes, as a
+    shell does: `PLAIN_RUN` ASCII characters in a row, not all of them shown by `marked`, the reading through the mark. They stand
+    - side by side in the file;
+    - with zero bytes and bytes that are not UTF-8 between them, in a file that is no well-formed text of its encoding;
+    - in characters of `marked` whose bytes are ASCII text. Of a character with a byte that is not ASCII nothing is counted.
+    Honest text in Latin letters has none of these."""
+    if _PLAIN_STRETCH.search(content) is not None:
+        return True
+    if marked.encode(codec) != content or _IN_NO_TEXT.search(marked) is not None:
+        return _PLAIN_STRETCH.search(content.decode("utf-8", errors="ignore").replace("\0", "").encode()) is not None
+    beside, stretches = _by_their_bytes()
+    for found in stretches.finditer(beside.sub("", marked)):
+        letters = found.group().encode("utf-16-le")
+        if len(letters) - letters.count(0) >= PLAIN_RUN and _ANOTHER_TEXT.search(found.group()) is not None:
+            return True
+    return False
+
+
+_ASCII = re.compile("[\0-\x7f]+")
+_OF_A_SHELL = re.compile(rb"[\n\r\"';&|#$`()<>\\]")  # the bytes that end or open something in a command line
+
+
+def _speaks_to_a_shell(marked: str, codec: str) -> bool:
+    """Whether a character that is not ASCII holds a byte that means something to a shell, as U+2026 does and U+201C does not.
+    A shell knows no mark: it skips the zero bytes and reads the others one by one, so its rows and quotations are others than
+    those of the text."""
+    return _OF_A_SHELL.search(_ASCII.sub("", marked).encode(codec, errors="replace")) is not None
+
+
+def _may_be_repaired(path: str, content: bytes, executable: bool) -> bool:
+    """Whether a file that is not clean UTF-8 gets repaired readings: any but one with a binary name, or whose bytes start as a
+    data format or a program, unless it has a script name (`script_named`): an interpreter reads that whatever it starts with."""
+    return script_named(path, content, executable) or not (path.lower().endswith(BINARY_NAMES) or _data_format(content)
+                                                           or containers.program(content))
+
+
+def _as_utf_16(content: bytes, named: bool) -> str | None:
+    """The whole of a file as UTF-16 without a byte order mark; None when it holds no stretch of `WIDE_UNITS` ASCII characters
+    beside zero bytes, or when the reading has too many bad characters (`_decode_marked`). Those are more than the share in a file
+    that is `named` as a text or a script, or starts with a mark that is not followed. In any other it is a single one, but for
+    an odd byte at the very end: signature catalogues, code page tables and databases hold names in UTF-16 between other bytes,
+    and those would read as letters by chance. The first stretch tells the order: its ASCII bytes stand at even places in
+    little-endian text, at odd ones in big-endian text."""
+    stretch = _WIDE_STRETCH.search(content)
+    if stretch is None:
+        return None
+    letter = stretch.start() + (content[stretch.start()] == 0)
+    text, bad, past = _decode_marked(content, "utf-16-be" if letter % 2 else "utf-16-le")
+    return None if (past if named or content.startswith(_WIDE_MARKS) else bad > len(content) % 2) else text
+
+
+def _repaired(content: bytes, known: Collection[str | None], wide: str | None = None,
+              kinds: Collection[str] = tuple(_REPAIRS)) -> tuple[Reading, ...]:
+    """The repaired readings of a file that is not clean UTF-8: `wide`, its UTF-16 reading, when there is one, and those of
+    `_REPAIRS` that `kinds` names. A byte that is not UTF-8 is never decoded to what it spells in an overlong form or a
+    surrogate. A reading equal to one of `known`, the file's other readings, or to an earlier one is left out: without a bad byte
+    `windows-1252` is the UTF-8 reading itself."""
+    escaped = content.decode("utf-8", errors="surrogateescape")
+    made = [] if wide is None else [Reading("utf-16", wide)]
+    for kind in kinds:
+        text = escaped.translate(_REPAIRS[kind])
+        if text not in known and all(text != reading.text for reading in made):
+            made.append(Reading(kind, text))
+    return tuple(made)
 
 
 def _read_file(path: str, content: bytes, named: bool, executable: bool = False) -> _Text | None:
@@ -433,8 +584,44 @@ def _read_file(path: str, content: bytes, named: bool, executable: bool = False)
     - Else UTF-8 text that passes the text test reads as in 1.32.0, and a `named` file is read as UTF-8 with its bad bytes
       replaced (Z9: text in a legacy encoding such as Shift-JIS, GB18030, Big5, EUC-KR, cp1251 or cp1252 keeps every ASCII
       byte, so the rules read its commands and English text).
-    - Else it is binary, as in 1.32.0."""
-    utf8, clean = _utf8(content)
+    - Else it is binary, as in 1.32.0.
+
+    These are the first reading and the one of a mark (`_first_readings`). A file that is not clean, because a byte of it is not
+    UTF-8 or is a NUL, keeps them and gets repaired readings beside them (`Reading`), at most three, none longer in characters
+    than the file in bytes:
+
+    - A file that `_may_be_repaired` leaves out: none.
+    - A file read through its mark: only when its bytes are plain text too (`_holds_plain`). Those of honest UTF-16 text in Latin
+      letters are the text that the mark shows, and no other. A script gets `dropped` also when a shell reads another text in it
+      (`_speaks_to_a_shell`); many honest texts in other alphabets are of this kind, so nothing is said of that reading by itself
+      (`_Text.quiet`).
+    - A file held as binary: only when it is UTF-16 text (`_as_utf_16`). That is its first reading then, and `dropped` the other.
+    - Any other: `utf-16` when it is that too, `dropped`, and `windows-1252` when a byte is not UTF-8. A mark that is not followed
+      counts as two bytes like any other here. A `.pyc` file that is listed executable is a script
+      for whoever runs it. Most are only compiled Python, so its readings are `quiet` too."""
+    utf8, errors = _utf8(content)
+    found = _first_readings(path, content, named, executable, utf8, not errors > len(content) * REPLACEMENT_SHARE)
+    if (not errors and b"\x00" not in content) or not _may_be_repaired(path, content, executable):
+        return found
+    if found is not None and found.wide:
+        marked = found.text if found.wide_first else found.second
+        codec = f"{found.wide.lower()}-{'le' if content[0] == 0xFF else 'be'}"
+        if not _holds_plain(content, marked, codec):
+            if not script_named(path, content, executable) or not _speaks_to_a_shell(marked, codec):
+                return found
+            return replace(found, repaired=_repaired(content, (found.text, found.second), kinds=("dropped",)), quiet=True)
+        return replace(found, repaired=_repaired(content, (found.text, found.second)))
+    wide = _as_utf_16(content, named or script_named(path, content, executable))
+    if found is not None:
+        return replace(found, repaired=_repaired(content, (found.text,), wide), quiet=path.lower().endswith((".pyc", ".pyo")))
+    if wide is None:
+        return None
+    return _Text(wide, held_binary=True, repaired=_repaired(content, (wide,), kinds=("dropped",)), unmarked=True)
+
+
+def _first_readings(path: str, content: bytes, named: bool, executable: bool, utf8: str, clean: bool) -> _Text | None:
+    """The first reading of a file and the one of its byte order mark, by the points of `_read_file`; None for a binary file.
+    `utf8` is the file as UTF-8 and `clean` whether that passes the text test (`_utf8`)."""
     before = _before(utf8, content)
     marked = _read_marked(content, named, utf8, clean, before)
     if marked is not None:
@@ -519,6 +706,18 @@ def _text_named(path: str, head: bytes, markdown: bool) -> bool:
             or head.startswith(b"#!"))
 
 
+def readings_of(path: str, content: bytes, *, markdown: bool = False, executable: bool = False) -> tuple[Reading, ...]:
+    """Every reading of one file, the first under `first`, in the order of the kinds of `Reading`: those that a package with the
+    file holds. `()` for a file held as binary. `markdown` and `executable` say what the name does not: that the file is read as a
+    page, and that it is listed executable. The caller checks the size first (`TEXT_MAX`)."""
+    named = _named_as_text(path, content, markdown or written_as_markdown(path), executable)
+    found = _read_file(path, content, named, executable)
+    if found is None:
+        return ()
+    marked = () if found.second is None else (Reading("marked", found.second),)
+    return (Reading("first", found.text), *marked, *found.repaired)
+
+
 # 2.0.0: files that hold Markdown under another name, wherever they lie in a package
 _ALSO_MARKDOWN = (".markdown", ".mdx", ".mdc", "/.cursorrules", "/.windsurfrules", "/.clinerules")
 
@@ -582,6 +781,10 @@ def _blocks_of(path: str, text: str, lines: tuple[str, ...], markdown: bool, met
 class Package:
     """The package view. Build it with `Package.build(files, root=..., executable_paths=...)`."""
 
+    # the files that a further reading, or a view of one, holds in that reading (`SecondView`); None for the package. A rule that
+    # judges each file by itself reads only these there: it has read the others
+    own_paths: frozenset[str] | None = None
+
     def __init__(self, root: str, text_files: tuple[TextFile, ...], binary_files: tuple[BinaryFile, ...],
                  code_blocks: tuple[CodeBlock, ...], metadata: Metadata, executable_paths: frozenset[str],
                  markdown_paths: frozenset[str] = frozenset(), shared: dict | None = None, meter: Meter | None = None, *,
@@ -590,7 +793,10 @@ class Package:
                  notices: tuple[ScanNotice, ...] = (), second_readings: Mapping[str, str] | None = None,
                  held_binary: Collection[str] = frozenset(),
                  reading_notes: Mapping[str, tuple[str | None, str | None]] | None = None,
-                 package_sources: tuple[str, ...] = (), vendored: tuple[tuple[str, str, str], ...] = ()) -> None:
+                 package_sources: tuple[str, ...] = (), vendored: tuple[tuple[str, str, str], ...] = (),
+                 repaired_readings: Mapping[str, tuple[Reading, ...]] | None = None,
+                 unmarked: Collection[str] = frozenset(), read_wide: Collection[str] = frozenset(),
+                 quiet: Collection[str] = frozenset()) -> None:
         self.root = root
         self.text_files = text_files
         self.binary_files = binary_files
@@ -615,10 +821,18 @@ class Package:
         # starts with a UTF-16 or UTF-32 byte order mark (`_read_file`): its UTF-8 reading, or its wide reading when the UTF-8
         # one is judged; a reader that honours or ignores the mark sees it (`second_view`)
         self.second_readings: dict[str, str] = dict(second_readings or {})
+        # the repaired readings of each file or member that is not clean UTF-8 (`_Text.repaired`), and the paths whose first
+        # reading is the UTF-16 one of a file without a byte order mark (`_Text.unmarked`); of the files that have a repaired
+        # reading those whose first one is the one of their mark, and those of `_Text.quiet`
+        self.repaired_readings: dict[str, tuple[Reading, ...]] = dict(repaired_readings or {})
+        self.unmarked = frozenset(unmarked)
+        self.read_wide = frozenset(read_wide)
+        self.quiet = frozenset(quiet)
+        self._quiet_rows: dict[str, tuple[int, ...]] = {}  # of these, asked for by the views (`_rows`)
         # verification r6 (OQ-V6-1): the paths 1.32.0's text test held as binary (`_Text.held_binary`)
         self.held_binary = frozenset(held_binary)
         # verification r7, design point 2: the evidence notes of the first and second readings of each file that has a second
-        # reading or a first reading with decoding errors (`reading_notes`)
+        # reading, a first reading with decoding errors, or one that is UTF-16 without a mark (`reading_notes`)
         self.reading_notes: dict[str, tuple[str | None, str | None]] = dict(reading_notes or {})
         # 1.34.0 (text reading model spec 5): the hosts the organisation accepts as package sources (SW-SKL-040); a view
         # reads them from its package
@@ -677,6 +891,10 @@ class Package:
         held: set[str] = set()  # and of `_Text.held_binary`
         held_sizes: dict[str, int] = {}  # verification r7 AA22: their sizes
         binary_named: list[str] = []  # verification r6 Z9: text names whose bytes start as a data format, read as text
+        repaired: dict[str, tuple[Reading, ...]] = {}  # the repaired readings of each file that is not clean UTF-8
+        unmarked: set[str] = set()  # and the paths of `_Text.unmarked`
+        read_wide: set[str] = set()  # those of them whose first reading is the one of their mark
+        quiet: set[str] = set()  # and of `_Text.quiet`
 
         def read(path: str, content: bytes, named: bool, executable: bool) -> _Text | None:
             """`_read_file` of a file or member, its flags noted."""
@@ -693,8 +911,19 @@ class Package:
                 held_sizes[path] = len(content)
             if found.second is not None:
                 readings[path] = found.second
-            if found.damaged or found.second is not None:
+            if found.damaged or found.second is not None or found.unmarked:
                 notes[path] = reading_notes(found)
+            if found.repaired:
+                repaired[path] = found.repaired
+                if found.wide_first:
+                    read_wide.add(path)
+                if found.quiet:
+                    quiet.add(path)
+                if meter is not None:
+                    for other in found.repaired:
+                        meter.tick(len(other.text), path)
+            if found.unmarked:
+                unmarked.add(path)
             return found
 
         def judge(path: str, kind: str, source: str | None) -> None:
@@ -813,8 +1042,10 @@ class Package:
                 if unit.path.rpartition("/")[2].lower() not in bytecode.IGNORE_FILES:
                     for line in unit.lines:  # `lines` ticks the meter
                         commands.add(line)
-                    for line in split_lines(readings.get(unit.path, "")):  # verification r6 Z8: the second reading too
-                        commands.add(line)
+                    # verification r6 Z8: the second reading too, and every repaired one
+                    for text in (readings.get(unit.path, ""), *(other.text for other in repaired.get(unit.path, ()))):
+                        for line in split_lines(text):
+                            commands.add(line)
             for path in by_path:
                 if commands.runs(path, bytecode.by_path_name(path)):
                     judge(path, "by_path", bytecode.by_path_source(path, paths, folded))
@@ -851,19 +1082,34 @@ class Package:
                                       "reading do not decode (another encoding, binary bytes, or the UTF-8 reading of a file "
                                       "with a UTF-16 or UTF-32 byte order mark); every reading is judged, so a finding in "
                                       f"them can come from those bytes: {', '.join(noisy)}"))
+        not_clean = _all_shown((*(path for path in repaired if path not in quiet), *unmarked))
+        if not_clean:  # judged in every reading, so the notice only names them and says what makes them one text for every reader
+            notices.append(ScanNotice(NOT_CLEAN, "", not_clean_message(not_clean)))
         # verification r7 AA22 (SV1 L6): a file listed executable that 1.32.0's text test held as binary is read as text since D55
-        # and is also listed among the binary files, after the count, so 1.32.0's SW-SKL-010 keeps the finding it gave, unchanged
+        # and is also listed among the binary files, after the count, so 1.32.0's SW-SKL-010 keeps the finding it gave, unchanged.
+        # So is every file that is text only as UTF-16: a program that knows no UTF-16 reads in it what no reading shows for
+        # certain
         executable = kept | frozenset(member_executable)
         binaries.extend(BinaryFile(unit.path, unit.head, held_sizes[unit.path]) for unit in texts
-                        if unit.path in held and unit.path in executable)
+                        if unit.path in held and (unit.path in executable or unit.path in unmarked))
         return cls(root, tuple(texts), tuple(binaries), tuple(blocks), metadata_of(files, root),
                    kept | frozenset(member_executable), markdown | frozenset(member_markdown), meter=meter,
                    caches=tuple(caches), containers_found=tuple(found), member_units=units, file_count=count,
                    notices=tuple(notices), second_readings=readings, held_binary=held, reading_notes=notes,
-                   package_sources=tuple(package_sources), vendored=tuple(vendored))
+                   package_sources=tuple(package_sources), vendored=tuple(vendored),
+                   repaired_readings=repaired, unmarked=unmarked, read_wide=read_wide, quiet=quiet)
 
     def instructions(self) -> tuple[TextFile, ...]:
         return tuple(f for f in self.text_files if f.path.lower().endswith(".md") or f.path in self.markdown_paths)
+
+    def without_unmarked(self) -> Package:
+        """The package with the files that are text only as UTF-16 (`unmarked`) as the binary files they are to a reader that
+        knows no such text: what every version before the repaired readings judged."""
+        other = copy(self)
+        other.text_files = tuple(unit for unit in self.text_files if unit.path not in self.unmarked)
+        other.code_blocks = tuple(block for block in self.code_blocks if block.path not in self.unmarked)
+        other.shared, other.unmarked = {}, frozenset()
+        return other
 
     def scripts(self) -> tuple[TextFile | CodeBlock, ...]:
         """Script files by extension or by executable mode, plus the fenced blocks tagged as code (spec 5.3; executable mode since
@@ -887,6 +1133,16 @@ class Package:
                 table.setdefault(unit.path, unit)
             index = self.__dict__["_file_index"] = (self.text_files, table)
         return index[1].get(path)
+
+    @property
+    def not_clean(self) -> tuple[str, ...]:
+        """The files and members that are not clean UTF-8 and are judged in a repaired reading, as a notice names them, sorted;
+        without those of `quiet`."""
+        return self.not_clean_with(())
+
+    def not_clean_with(self, more: Collection[str]) -> tuple[str, ...]:
+        """`not_clean` and these files of `quiet`."""
+        return _all_shown((*(path for path in self.repaired_readings if path not in self.quiet), *self.unmarked, *more))
 
     @property
     def files_scanned(self) -> int:
@@ -1011,14 +1267,92 @@ class Package:
         order mark is read both through the mark and as UTF-8 (a reader that ignores the mark, a tool that decodes UTF-8 or a
         shell, sees the latter). The package judges one reading (`_read_file`); this view holds the other of each such file,
         lines as its own (a line number counts its line feeds), so the rules run on both readings and the scan falls toward
-        reporting (`scan.read_both`). None when the package has no such file, the common case."""
-        if not self.second_readings:
-            return None
-        meter = self.meter
-        files: list[TextFile] = []
-        blocks: list[CodeBlock] = []
+        reporting (`scan._join`). None when the package has no such file, the common case."""
+        made = self._readings(self.second_readings)
+        return SecondView(self, tuple(unit for unit, _blocks in made.values()),
+                          tuple(block for _unit, blocks in made.values() for block in blocks), {}) if made else None
+
+    def repaired_views(self) -> tuple[SecondView, ...]:
+        """The views in which the repaired readings are judged: each is the whole package, every file that is not clean UTF-8 in
+        one of its readings (`SecondView.stands`), so the rules run on every reading of a file and find beside it what its
+        programs and pages name. Empty for a package of clean files, the common case.
+
+        First a view for each kind of reading that a file has, in the order of `REPAIRED_KINDS`, with the files that have it in
+        that reading (`SecondView.own_paths`) and the others as `_stands` says. Where the first reading of a file is its text as
+        UTF-16 and another file is not clean in another way, the view of `utf-16` is made for the two.
+
+        What opens a file reads it in its own way: an interpreter takes a byte as a letter where the program that it runs leaves
+        it out. So where two files of another sort, a program, a page and any other file, have two readings or more, a view is
+        made for each two of them that stand together in none so far, with no file of its own. The kinds of the three sorts are
+        chosen so that nine views hold every two readings of two files (`_VIEWED`)."""
+        if not self.repaired_readings:
+            return ()
+        made = {kind: self._readings({path: reading.text for path, readings in self.repaired_readings.items()
+                                      for reading in readings if reading.kind == kind}) for kind in REPAIRED_KINDS}
+        blocks: dict[str, list[CodeBlock]] = {}
+        for block in self.code_blocks:
+            blocks.setdefault(block.path, []).append(block)
+        wide = self.unmarked | self.read_wide  # a first reading that is one of UTF-16 counts as that kind
+        quiet = self.quiet & self.read_wide
+        # the files that are not clean, by what they are and the kinds they have: those of one sort stand alike in every view
+        sorts: dict[str, _Sort] = {}
         for unit in self.text_files:
-            text = self.second_readings.get(unit.path)
+            if unit.path in self.repaired_readings or unit.path in self.unmarked:
+                read_as = {kind: made[kind][unit.path][0] for kind in REPAIRED_KINDS if unit.path in made[kind]}
+                program = any(each.mode_script or script_named(each.path, each.text[:2].encode(errors="replace"))
+                              for each in (unit, *read_as.values()))
+                page = unit.path.lower().endswith(".md") or unit.path in self.markdown_paths
+                sorts[unit.path] = _Sort(0 if program else 1 if page else 2, unit.path in self.unmarked or unit.path in quiet,
+                                         frozenset(read_as).union(("utf-16",) if unit.path in wide else ()))
+        every = set(sorts.values())
+        two = [(one, other) for one in every for other in every if one.role < other.role]
+        both = bool(wide) and any(path not in wide for path in self.repaired_readings)
+        chosen = [(kind,) * 3 for kind in REPAIRED_KINDS if made[kind] or both and kind == "utf-16"]
+        together = {(one, other, _stands(one, kinds), _stands(other, kinds)) for kinds in chosen for one, other in two}
+        for kinds in _VIEWED:
+            shows = {(one, other, _stands(one, kinds), _stands(other, kinds)) for one, other in two
+                     if kinds[one.role] in one.kinds and kinds[other.role] in other.kinds}
+            if not shows <= together:
+                chosen.append(kinds)
+                together |= {(one, other, _stands(one, kinds), _stands(other, kinds)) for one, other in two}
+        found: list[SecondView] = []
+        for kinds in chosen:
+            stands = {path: _stands(sort, kinds) for path, sort in sorts.items()}
+            units = [made.get(stands.get(unit.path, ""), {}).get(unit.path) or (unit, blocks.get(unit.path, ()))
+                     for unit in self.text_files]
+            one_kind = len(set(kinds)) == 1
+            kind = kinds[0] if one_kind else next(kind for kind in reversed(kinds) if kind in stands.values())
+            found.append(SecondView(self, tuple(unit for unit, _blocks in units),
+                                    tuple(block for _unit, held in units for block in held), {}, kind=kind,
+                                    own_paths=made[kind] if one_kind else (),
+                                    stands={path: held for path, held in stands.items()
+                                            if path in made[held] or path in self.unmarked},
+                                    rows={path: self._rows(path) for path in quiet if stands[path] == "dropped"}))
+        return tuple(found)
+
+    def _rows(self, path: str) -> tuple[int, ...]:
+        """For each row of a file of `quiet` without its zero bytes the row of its text that holds it: a character whose bytes end
+        a row makes one row two."""
+        if path not in self._quiet_rows:
+            unit = self.file_at(path)
+            head, text = (b"", "") if unit is None else (unit.head, unit.text)
+            codec = next((codec for mark, codec in _BOMS if head.startswith(mark)), "utf-16-le")
+            rows: list[int] = []
+            begun, number, before = 0, 1, ""
+            for end in (*(found.end() for found in _NEWLINE.finditer(text)), len(text)):
+                part = text[begun:end].encode(codec, errors="replace").decode("utf-8", errors="ignore").replace("\0", "")
+                ends = sum(1 for _end in _NEWLINE.finditer(part)) - (before.endswith("\r") and part.startswith("\n"))
+                rows += [number] * (ends + (end == len(text)))
+                begun, number, before = end, number + 1, part
+            self._quiet_rows[path] = tuple(rows)
+        return self._quiet_rows[path]
+
+    def _readings(self, texts: Mapping[str, str]) -> dict[str, _Unit]:
+        """The files of `texts`, by path, each as the text it is there, with lines, code blocks and a `#!` line of its own."""
+        meter = self.meter
+        made: dict[str, _Unit] = {}
+        for unit in self.text_files if texts else ():
+            text = texts.get(unit.path)
             if text is None:
                 continue
             if meter is not None:
@@ -1030,9 +1364,31 @@ class Package:
             first = lines[0].lstrip("\ufeff") if lines else ""
             mode_script = unit.path in self.executable_paths and (not markdown or first.startswith("#!"))
             shebang = first if mode_script and first.startswith("#!") else ""
-            files.append(TextFile(unit.path, text, lines, unit.head, mode_script, shebang))
-            blocks.extend(_blocks_of(unit.path, text, lines, markdown, meter))
-        return SecondView(self, tuple(files), tuple(blocks), {}) if files else None
+            made[unit.path] = (TextFile(unit.path, text, lines, unit.head, mode_script, shebang),
+                               _blocks_of(unit.path, text, lines, markdown, meter))
+        return made
+
+
+class _Sort(NamedTuple):
+    """What a file that is not clean UTF-8 is in the views of its package: its role (0 a program, 1 a page, 2 any other), whether
+    the text it holds is the one that its first reading shows, which is one of UTF-16, and the kinds of its readings."""
+    role: int
+    wide: bool
+    kinds: frozenset[str]
+
+
+# The kinds that programs, pages and other files have in the views of two readings: for each two roles and two kinds one of these
+# views shows them together, and so does the one of a single kind where the two are the same
+_VIEWED = tuple((REPAIRED_KINDS[one], REPAIRED_KINDS[two], REPAIRED_KINDS[-(one + two) % 3])
+                for one in range(3) for two in range(3) if one != two)
+
+
+def _stands(sort: _Sort, kinds: tuple[str, ...]) -> str:
+    """The kind of the reading in which a file stands in the view of these kinds, one for each role: that kind where the file has
+    it, else the one that shows its text. That is `dropped`, which holds plain text beside a stretch of UTF-16 too, and UTF-16 for
+    a file that is that as a whole."""
+    wanted = (kinds[sort.role], *(("utf-16",) if sort.wide else ()), "dropped", *REPAIRED_KINDS)
+    return next(kind for kind in wanted if kind in sort.kinds)
 
 
 SEPARATOR_LINES = 4  # empty lines after each payload: no window counted in lines or commands reaches the next (spec 6.5.5)
@@ -1104,6 +1460,7 @@ class View(Package):
                          member_units=origin.member_units, file_count=origin.file_count, notices=origin.notices,
                          held_binary=origin.held_binary, package_sources=origin.package_sources)
         self.origin = origin
+        self.own_paths = origin.own_paths
         self._lines = dict(lines)
         self.plain = plain is not None  # its programs are written plainly, so a finding quotes what this view holds
         self.last = plain or {}  # by file and row, where a text that stood over several rows ended
@@ -1160,16 +1517,39 @@ class Paragraphs(View):
 
 class SecondView(View):
     """D55, second security review of fold 6: the second reading of each file that starts with a wide byte order mark
-    (`Package.second_view`). Unlike the normalised views, `file_at` answers from this reading, so the Markdown index a finding
-    of this view is graded against (`context.markdown_index`, cached in this view's own `shared`) is built from the lines the
-    finding came from, never from the other reading."""
+    (`Package.second_view`), or one kind of repaired reading of each file that has it (`Package.repaired_views`). Unlike the
+    normalised views, `file_at` answers from this reading, so the Markdown index a finding of this view is graded against
+    (`context.markdown_index`, cached in this view's own `shared`) is built from the lines the finding came from, never from the
+    other reading. `kind` is the kind of the reading (`Reading`), `own_paths` are the files the view holds in it. The view of a
+    repaired reading holds the other files of the package too: a finding can need two files, as of a program that takes a path
+    from a settings file, and what a page says of a program decides how it is judged. `stands` says of each of them that is not
+    clean UTF-8 in which kind of repaired reading it stands there: two files can need two kinds, and then no other view shows
+    the text of both, so a finding in any file of the view counts (`scan._join`)."""
+
+    def __init__(self, origin: Package, text_files: tuple[TextFile, ...], code_blocks: tuple[CodeBlock, ...],
+                 lines: Mapping[str, tuple[int, ...]], *, kind: str = "marked", own_paths: Collection[str] | None = None,
+                 stands: Mapping[str, str] | None = None, rows: Mapping[str, tuple[int, ...]] | None = None) -> None:
+        super().__init__(origin, text_files, code_blocks, lines)
+        self.kind = kind
+        self.own_paths = frozenset(unit.path for unit in text_files) if own_paths is None else frozenset(own_paths)
+        self.stands: Mapping[str, str] = stands or {}
+        self.rows: Mapping[str, tuple[int, ...]] = rows or {}  # of the files of `Package.quiet` in it (`Package._rows`)
 
     def file_at(self, path: str) -> TextFile | None:
         return Package.file_at(self, path)
 
 
+def as_read(package: Package) -> Package:
+    """The package that a view was made from, in the reading the view shows: as it was built, or as the view of a repaired reading
+    holds it. What a rule asks of a whole file, or of the other files, is asked there: in its first reading a file that is not
+    clean UTF-8 can be no text."""
+    while isinstance(package, View) and not (isinstance(package, SecondView) and package.kind != "marked"):
+        package = package.origin
+    return package
+
+
 def in_full(package: Package) -> bool:
-    """2.0.0: whether the programs of a package are read as programs: the package itself, its second reading, and the view in
+    """2.0.0: whether the programs of a package are read as programs: the package itself, its further readings, and the view in
     which they are written plainly, which means the same to an interpreter. The other views hold what no interpreter reads."""
     return not isinstance(package, View) or isinstance(package, SecondView) or package.plain
 
@@ -1199,6 +1579,21 @@ def _shown(internal: str) -> str:
     """An internal path as a notice names it: the package path, and for a member `outer (member path)`."""
     outer, *inner = internal.split(SEPARATOR)
     return f"{outer} (member {'/'.join(inner)})" if inner else outer
+
+
+def _all_shown(internal: Iterable[str]) -> tuple[str, ...]:
+    """These internal paths as a notice names them, sorted; two members that are shown alike are one name."""
+    return tuple(sorted({_shown(path) for path in internal}))
+
+
+def not_clean_message(paths: Collection[str]) -> str:
+    """What the notice `NOT_CLEAN` says of these files, given as a notice names them (`Package.not_clean`). The number of all and
+    the way out stand before the names, so that a reader who cuts the message keeps them."""
+    names = sorted(paths)
+    count = f"{len(names)} file" + ("" if len(names) == 1 else "s")
+    more = f" and {len(names) - NOT_CLEAN_SHOWN} more" if len(names) > NOT_CLEAN_SHOWN else ""
+    return (f"Not clean UTF-8, judged in repaired readings too, save as UTF-8 ({count}): "
+            f"{', '.join(names[:NOT_CLEAN_SHOWN])}{more}")
 
 
 def _unread_documents(found: list[containers.Container], member_files: dict[str, bytes],

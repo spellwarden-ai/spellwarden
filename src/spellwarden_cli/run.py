@@ -23,7 +23,7 @@ from spellwarden_scan.frontmatter import FrontmatterLimit, metadata_of
 from spellwarden_scan.guardline import hidden_guard
 from spellwarden_scan.identity import is_skill_file
 from spellwarden_scan.model import ConfigDocument, ConfigScanResult, SkillMeta, SkillScanResult
-from spellwarden_scan.package import ContentLimit, TextLimit
+from spellwarden_scan.package import NOT_CLEAN, ContentLimit, TextLimit, not_clean_message
 from spellwarden_scan.rules import SEVERITY_RANK
 from spellwarden_scan.rules.a2a import DELEGATION_RULE_IDS
 from spellwarden_scan.rules.agent_settings import accepted_hosts
@@ -767,10 +767,12 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     the limit (never `text_limited`: the analyzer names each limit in its own words). 1.34.0 (engine 1.34.0 spec 5):
     `package_sources` is `Settings.package_sources`, passed to every skill and instruction file scan; a grammar that cannot be
     loaded (`ParserUnavailable`) is the error `parser_unavailable` and the package is not judged. 2.0.0: `model_hosts` is
-    `Settings.model_hosts`, passed with `user` to the scan of the configuration documents."""
+    `Settings.model_hosts`, passed with `user` to the scan of the configuration documents. The files that are not clean UTF-8 are
+    named in one notice, the last, for every package together; the engine's own, one for each package, is left out."""
     from spellwarden_cli import connected
 
     findings: list[ReportFinding] = []
+    not_clean: set[str] = set()
     refused_to = errors if errors is not None else notices
     refused = refused if refused is not None else {}
 
@@ -848,7 +850,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             errors.append(connected.org_rules_incomplete_error(result.org_rules_incomplete, skill.path))
         refused_to.extend(program_unread(skill.as_written(path)) for path in result.programs_unread)
         findings.extend(ReportFinding(_as_written(skill, finding), skill.path) for finding in result.findings)
-        notices.extend(Notice(notice.code, notice.path or skill.path, notice.message) for notice in result.notices)
+        notices.extend(Notice(notice.code, notice.path or skill.path, notice.message) for notice in result.notices
+                       if notice.code != NOT_CLEAN)
+        not_clean.update(skill.as_written(path) for path in result.not_clean_utf8)
         cut[skill.path] = result.truncated
     if usual or found.usual_instructions:
         _keep_usual(found, usual, lambda file: judge_instructions(file, until), findings, cut, said)
@@ -894,7 +898,9 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
         refused_to.extend(program_unread(path) for path in result.programs_unread)
         findings.extend(ReportFinding(finding, instruction.path) for finding in result.findings)
         # verification r7 AA18: the notices of the build (`text_read_with_errors`, `binary_named_as_text`), as for a skill
-        notices.extend(Notice(notice.code, notice.path or instruction.path, notice.message) for notice in result.notices)
+        notices.extend(Notice(notice.code, notice.path or instruction.path, notice.message) for notice in result.notices
+                       if notice.code != NOT_CLEAN)
+        not_clean.update(result.not_clean_utf8)
         if result.truncated:
             notices.append(Notice("findings_truncated", instruction.path, f"{result.truncated} more findings were not kept"))
     judged = [document for document in found.documents if document.error in (None, "truncated")]
@@ -937,6 +943,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
             notices.append(Notice("findings_truncated", "", f"{result.truncated} more findings on MCP servers declared in "
                                                             "framework code were not kept"))
     notices.extend(guard_notices([*judged, *code]))
+    if not_clean:
+        notices.append(Notice(NOT_CLEAN, "", not_clean_message(not_clean)))
     return findings
 
 

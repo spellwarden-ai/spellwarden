@@ -5,10 +5,13 @@ rules worst severity first, keeps at most `max_per_rule` findings per rule and
 configuration documents. `evaluate_agent_card` (O4 spec 5.2) does it for one A2A agent card."""
 from __future__ import annotations
 
+import copy
 import dataclasses
+import functools
+import itertools
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
 from spellwarden_scan import advisories, lint, pdf_hidden
 from spellwarden_scan import capabilities as can_do
@@ -27,13 +30,14 @@ from spellwarden_scan.evidence import EVIDENCE_MAX, bounded_evidence, fingerprin
 from spellwarden_scan.identity import package_files, package_hashes, package_sha256
 from spellwarden_scan.model import (
     SEVERITY_RANK, A2aScanResult, CardOrigin, ConfigDocument, ConfigScanResult, Dependency, DependencyScanResult, Finding,
-    Location, SignatureOutcome, SkillCapabilities, SkillMeta, SkillScanResult,
+    Location, ScanNotice, SignatureOutcome, SkillCapabilities, SkillMeta, SkillScanResult,
 )
 from spellwarden_scan.normalise import CANDIDATE_STEPS, EVIDENCE_PREFIX, STEPS
 from spellwarden_scan.normalise import OF_PROGRAMS
 from spellwarden_scan.normalise import RULES as NORMALISED_RULES
 from spellwarden_scan.orgrules import BudgetMeter, OrgRuleBudget, is_org_rule
-from spellwarden_scan.package import DAMAGED_CAUSE, SEPARATOR, MemberUnit, Package, View
+from spellwarden_scan.package import (BESIDE_NOTES, DAMAGED_CAUSE, NOT_CLEAN, REPAIRED_NOTES, SEPARATOR, MemberUnit, Package,
+                                      SecondView, View, not_clean_message)
 from spellwarden_scan.rules import Rule, RuleSet, context, loaders
 from spellwarden_scan.osv import OsvRecord, affects, affects_every_version
 from spellwarden_scan.osv import normalise as osv_normalise
@@ -49,6 +53,27 @@ from spellwarden_scan.version import RULES_VERSION, __version__
 _retained_list = list
 
 
+def _as_graver(given: Finding, held: Finding) -> Finding:
+    """`given`, shown and judged as the more severe of both. One that is so already is returned as it is."""
+    severity = min(given.severity, held.severity, key=SEVERITY_RANK.__getitem__)
+    judged = min(given.fail_severity(), held.fail_severity(), key=SEVERITY_RANK.__getitem__)
+    if (severity, judged) == (given.severity, given.fail_severity()):
+        return given
+    return dataclasses.replace(given, severity=severity, lowered_from=judged if judged != severity else None)
+
+
+def _instead(held: Finding, given: Finding) -> Finding:
+    """What is told of a path, line and fingerprint that an earlier reading gave as `held` and a later one gives as `given`. A
+    result holds one finding of them: `held`, unless `given` is graver, as it is shown or as a threshold judges it. Then it is
+    `given`, with the words of its reading; nothing that `held` said is lost: how grave it was, that it is an indicator of
+    malice, and its `reviewed` mark, which belongs to the rule and the text of the line."""
+    if SEVERITY_RANK[given.severity] >= SEVERITY_RANK[held.severity] \
+            and SEVERITY_RANK[given.fail_severity()] >= SEVERITY_RANK[held.fail_severity()]:
+        return held
+    return dataclasses.replace(_as_graver(given, held), reviewed=held.reviewed,
+                               malicious_indicator=given.malicious_indicator or held.malicious_indicator)
+
+
 def _sort_key(finding: Finding) -> tuple:
     return (SEVERITY_RANK[finding.severity], finding.rule_id, finding.location.path, finding.location.line or 0)
 
@@ -57,38 +82,45 @@ class _Kept:
     """The findings a scan keeps under its two caps. 2.0.0: a rule grades each line by what it says, so its first findings need
     not be its worst. A new finding takes the place of the mildest one kept when it is more severe, as a threshold judges it
     (`fail_severity`) and then as shown; among equals the first stay. Half of the places are for those shown most severe, so that
-    many that are shown mildly cannot take them all. What is left out is counted."""
+    many that are shown mildly cannot take them all. What is left out is counted. With `firm` the findings in `retained` keep
+    their places, whatever comes."""
 
-    def __init__(self, retained: list[Finding], max_findings: int, max_per_rule: int, truncated: int = 0) -> None:
+    def __init__(self, retained: list[Finding], max_findings: int, max_per_rule: int, truncated: int = 0, *,
+                 firm: bool = False) -> None:
         self.retained, self.truncated = retained, truncated
+        self._firm = len(retained) if firm else 0
         self._caps = max_findings, max_per_rule
         self._of_rule = Counter(finding.rule_id for finding in retained)
         # by rule, and under None of all: what a new one has to be better than, as judged and as shown
         self._edges: dict[str | None, tuple[tuple[int, int], tuple[int, int]]] = {}
 
     @staticmethod
-    def _rank(finding: Finding) -> tuple[int, int]:
+    def rank(finding: Finding) -> tuple[int, int]:
         """As judged and then as shown. Turned round, it is the rank as shown."""
         return SEVERITY_RANK[finding.fail_severity()], SEVERITY_RANK[finding.severity]
 
-    def add(self, finding: Finding) -> None:
+    def add(self, finding: Finding) -> bool:
+        """Whether the finding was kept."""
         rule = finding.rule_id
         within = rule if self._of_rule[rule] >= self._caps[1] else None
         if within is not None or len(self.retained) >= self._caps[0]:
             self.truncated += 1
-            if not self._gives_way(self._rank(finding), within):
-                return
+            if not self._gives_way(self.rank(finding), within):
+                return False
         self.retained.append(finding)
         self._of_rule[rule] += 1
         self._edges.clear()
+        return True
 
     def _gives_way(self, rank: tuple[int, int], within: str | None) -> bool:
         """Whether a finding, of the rule `within` or of any, was taken out for one of `rank`."""
         edge = self._edges.get(within)
         if edge is not None and rank >= edge[0] and rank[::-1] >= edge[1]:
             return False
-        ranks = [(self._rank(kept), at) for at, kept in enumerate(self.retained) if within is None or kept.rule_id == within]
+        ranks = [(self.rank(kept), at) for at, kept in enumerate(self.retained)
+                 if at >= self._firm and (within is None or kept.rule_id == within)]
         if not ranks:
+            self._edges[within] = (-1, -1), (-1, -1)  # nothing is better than that: asked once until a place is taken
             return False
         new = (rank, len(self.retained))
         shown = sorted((*ranks, new), key=lambda each: (each[0][::-1], each[1]))
@@ -106,6 +138,92 @@ class _Kept:
         self.truncated += more.truncated
         for finding in more.retained:
             self.add(finding)
+
+    def put_for(self, finding: Finding) -> tuple[int, Finding] | None:
+        """Puts a finding that `add` has just left out, and counted, in the place of the mildest one, a firm one too, when that is
+        judged milder. Gives that place and what stood there, or None."""
+        rule, rank = finding.rule_id, self.rank(finding)
+        alone = self._of_rule[rule] >= self._caps[1]
+        milder = [(self.rank(kept), at) for at, kept in enumerate(self.retained)
+                  if (not alone or kept.rule_id == rule) and self.rank(kept)[0] > rank[0]]
+        if not milder:
+            return None
+        at = max(milder)[1]
+        gone, self.retained[at] = self.retained[at], finding
+        self._of_rule[gone.rule_id] -= 1
+        self._of_rule[rule] += 1
+        self._edges.clear()
+        return at, gone
+
+
+_Key = tuple[str, str, int | None, str]  # rule, path, line and fingerprint: what makes two findings one
+
+
+def _key(finding: Finding) -> _Key:
+    return finding.rule_id, finding.location.path, finding.location.line, finding.fingerprint
+
+
+_LONGER = 6  # times the seconds of an organisation's rules, for a skill with a file read by its mark or with decoding errors
+_GRAVE_PLACES = 20  # of a full report, for what only a repaired reading gives and is judged high or critical
+
+
+def fill_up(retained: list[Finding], truncated: int, later: Iterable[Finding], first: Collection[_Key], *, max_findings: int,
+            max_per_rule: int, behind: Collection[_Key] = frozenset()) -> tuple[list[Finding], int]:
+    """Adds `later`, what only the repaired readings of a skill give, to `retained`, what the caps left of its first reading and
+    of the one of a byte order mark. Those keep their places, so that no finding goes because a file was read in more ways. The
+    later ones take what is left, among themselves as `_Kept` says, and the others are counted in `truncated`. In two cases one
+    takes the place of a finding that was there, when it is graver (`_instead`): it has the same rule, path, line and
+    fingerprint, or it is of the same rule and line and finds no place of its own. One that is judged high or critical and finds
+    none takes that of the mildest one, if that is judged milder, until 20 such findings are in the report: many mild findings
+    do not hide a grave one from a threshold. `first` are the findings of those first
+    readings, kept or not: one of them that a cap left out is counted already, and has a place only when
+    it is judged high or critical here. Of two that the sort holds equal those of `behind`,
+    what the units of SW-SKL-009 give, stand behind the others, as they do in a skill whose files are clean."""
+    kept = _Kept(retained, max_findings, max_per_rule, truncated, firm=True)
+    places: dict[_Key, int] = {}
+    of_line: dict[tuple[str, str, int | None], list[int]] = {}
+    for at, finding in enumerate(retained):
+        places[_key(finding)] = at
+        of_line.setdefault(_key(finding)[:3], []).append(at)
+    told: set[_Key] = set()
+    grave = _GRAVE_PLACES
+    stuck: set[tuple[str, tuple[int, int]]] = set()  # rules and ranks for which there was nothing milder: asked once
+    for finding in later:
+        key = _key(finding)
+        at = places.get(key)
+        if at is None:
+            if key in told:
+                continue
+            told.add(key)
+            high = SEVERITY_RANK[finding.fail_severity()] <= SEVERITY_RANK["high"]
+            if key not in first and kept.add(finding):
+                grave -= high
+                continue
+            if key in first or key[:3] not in of_line:  # one of `first` is counted, and as grave as it is here it may be told
+                asked = key[0], kept.rank(finding)
+                if high and grave > 0 and asked not in stuck:
+                    if (mild := kept.put_for(finding)) is None:
+                        stuck.add(asked)
+                        continue
+                    grave -= 1
+                    place, gone = mild
+                    line = _key(gone)[:3]
+                    places.pop(_key(gone), None)
+                    if place in of_line.get(line, ()):
+                        of_line[line].remove(place)
+                        if not of_line[line]:
+                            del of_line[line]
+                continue
+            at = max(of_line[key[:3]], key=lambda place: kept.rank(retained[place]))  # the mildest of the line
+        retained[at] = _instead(retained[at], finding)
+    retained.sort(key=lambda finding: (_sort_key(finding), _key(finding) in behind))
+    return retained, kept.truncated
+
+
+def _too_many(keys: Iterable[_Key], max_findings: int, max_per_rule: int) -> bool:
+    """Whether a cap leaves some of these findings out."""
+    of_rule = Counter(rule for rule, _path, _line, _fingerprint in keys)
+    return of_rule.total() > max_findings or max(of_rule.values(), default=0) > max_per_rule
 
 
 @forgets
@@ -346,51 +464,108 @@ def noted(rule: Rule, notes: Mapping[str, str]) -> Rule:
 
     def detect(subject: Package) -> Iterator[Finding]:
         for finding in rule.detect(subject):
-            note = notes.get(finding.location.path)
-            if note is not None and finding.location.line is not None:  # a finding on a line of that reading
-                # verification r8 AB5: only SW-SKL-002 is told its finding can come from the bad bytes
-                cause = DAMAGED_CAUSE if finding.rule_id == "SW-SKL-002" else ""
-                text = note.replace("{line}", str(finding.location.line)).replace("{cause}", cause)
-                # verification r8 AB3: the note kept whole, the rule's evidence cut to make room (spec 5.10: 300 characters)
-                room = EVIDENCE_MAX - len(text) - 2
-                finding = dataclasses.replace(finding, evidence=f"{_cut_shown(finding.evidence, room)}; {text}")
-            yield finding
+            yield _with_note(finding, notes.get(finding.location.path))
 
     return dataclasses.replace(rule, detect=detect)
 
 
-def read_both(rule: Rule, own: Rule, view: Package, time_meter: Meter | None = None) -> Rule:
-    """D55 with the security review of fold 6: `rule` (the whole pipeline on the package: `read_through`, `graded`) with a
-    detector that yields its findings on the package unchanged, then the findings of `own` on `view` (`Package.second_view`:
-    the other reading of each file that starts with a UTF-16 or UTF-32 byte order mark) that stand in one of those files at a
-    line where the rule has no finding as severe yet (verification r6 Z14: a finding lowered in one reading never hides a more
-    severe one of the other). `own` is the whole pipeline as it reads that view alone (verification r6 Z1: through the view's
-    own normalising views, `read_through`, as 1.32.0 read such a file), graded against the view's own Markdown when the rule
-    is graded (second security review of fold 6): a finding is never lowered by context of the other reading. The two
-    readings of such a file are each what some reader sees, so their findings are joined, toward reporting."""
+def _with_note(finding: Finding, note: str | None) -> Finding:
+    """The finding with the note of the reading it stands in behind its evidence; without a note, or without a line, as it
+    is."""
+    if note is None or finding.location.line is None:  # a finding on a line of that reading
+        return finding
+    # verification r8 AB5: only SW-SKL-002 is told its finding can come from the bad bytes
+    cause = DAMAGED_CAUSE if finding.rule_id == "SW-SKL-002" else ""
+    text = note.replace("{line}", str(finding.location.line)).replace("{cause}", cause)
+    # verification r8 AB3: the note kept whole, the rule's evidence cut to make room (spec 5.10: 300 characters)
+    room = EVIDENCE_MAX - len(text) - 2
+    return dataclasses.replace(finding, evidence=f"{_cut_shown(finding.evidence, room)}; {text}")
+
+
+_Line = tuple[str, int | None]  # a path and a line of it
+
+
+def _join(found: list[Finding], given: Iterable[Finding], view: SecondView, shown: set[str] | None = None) -> None:
+    """D55 with the security review of fold 6: adds to `found`, what a rule gave for the package and the further readings before
+    this one, what it gives for `view`, a further reading of some files (`Package.second_view`: the other reading of each file
+    that starts with a UTF-16 or UTF-32 byte order mark; `Package.repaired_views`: repaired readings of the files that are not
+    clean UTF-8). Added is a finding in a file that the view holds, at a line where the rule has none as severe yet (verification
+    r6 Z14: a finding lowered in one reading never hides a more severe one of the other). `given` comes from the whole pipeline as
+    it reads that view alone (verification r6 Z1: through the view's own normalising views, `read_through`, as 1.32.0 read such a
+    file), graded against the view's own Markdown when the rule is graded (second security review of fold 6): a finding is never
+    lowered by context of the other reading. The readings of such a file are each what some reader sees, so their findings are
+    joined, toward reporting. A finding that is marked as reviewed says something of its own text only, so it stands in the way of
+    no other one. A result holds one finding of a path, line and fingerprint, the first it is given (`run_rules`). So where an
+    earlier reading gave a finding with these three, as it does when the bytes that differ stand on another line, a graver one of
+    this reading is told in the place of that one (`_instead`) and not behind it. Of two that this reading gives itself the first
+    is told, as for a clean file. Of a file whose rows are others here than in its text (`SecondView.rows`) a finding is also held
+    against those of the row it comes from. `shown` receives the files of `Package.quiet` whose reading a finding needed that was
+    added."""
     paths = frozenset(unit.path for unit in view.text_files)
+    seen: dict[_Line, tuple[int, int]] = {}  # the worst rank of each line, as shown and as judged
+    none = (len(SEVERITY_RANK),) * 2
 
-    def detect(subject: Package) -> Iterator[Finding]:
-        seen: dict[tuple[str, int | None], tuple[int, int]] = {}  # the worst rank of each line, as shown and as judged
-        none = (len(SEVERITY_RANK),) * 2
+    def ranks(finding: Finding, held: tuple[int, int] = none) -> tuple[int, int]:
+        return min(held[0], SEVERITY_RANK[finding.severity]), min(held[1], SEVERITY_RANK[finding.fail_severity()])
 
-        def ranks(finding: Finding, held: tuple[int, int] = none) -> tuple[int, int]:
-            return min(held[0], SEVERITY_RANK[finding.severity]), min(held[1], SEVERITY_RANK[finding.fail_severity()])
+    first: dict[tuple[str, int | None, str], int] = {}  # where the one that a result keeps of these three stands in `found`
+    for at, finding in enumerate(found):
+        key = (finding.location.path, finding.location.line)
+        if key[0] in paths:
+            if finding.reviewed is None:
+                seen[key] = ranks(finding, seen.get(key, none))
+            first.setdefault((*key, finding.fingerprint), at)
+    added: set[tuple[str, int | None, str]] = set()
+    quiet = frozenset(path for path in view.origin.quiet
+                      if view.stands.get(path) in (("dropped",) if path in view.origin.read_wide else REPAIRED_NOTES))
+    for finding in given:
+        path, line = key = (finding.location.path, finding.location.line)
+        if path not in paths:
+            continue
+        held = seen.get(key, none)
+        rows = view.rows.get(path)
+        if rows is not None and line is not None and line <= len(rows):
+            there = seen.get((path, rows[line - 1]), none)
+            held = min(held[0], there[0]), min(held[1], there[1])
+        worst = ranks(finding, held)
+        if worst == held:
+            continue
+        same = (path, line, finding.fingerprint)
+        if same not in first or found[first[same]].reviewed is None:
+            seen[key] = worst
+        if same in first:
+            before = found[first[same]]
+            found[first[same]] = _instead(before, finding)
+            if found[first[same]] is before:
+                continue
+        elif same in added:
+            continue
+        else:
+            added.add(same)
+            found.append(finding)
+        if shown is not None:
+            shown |= quiet & {path} if path in view.stands else quiet
 
-        for finding in rule.detect(subject):
-            key = (finding.location.path, finding.location.line)
-            seen[key] = ranks(finding, seen.get(key, none))
-            yield finding
-        if time_meter is not None:
-            time_meter.check()
-        for finding in own.detect(view):
-            key = (finding.location.path, finding.location.line)
-            worst = ranks(finding, seen.get(key, none))
-            if key[0] in paths and worst != seen.get(key, none):
-                seen[key] = worst
-                yield finding
 
-    return dataclasses.replace(rule, detect=detect)
+def _let_go(reading: Package, its_views: Iterable[View]) -> None:
+    """Forgets what the rules worked out for a reading and the views made of it (`Package.shared`) once all have run: what is
+    asked for again is worked out again. What holds for a file by itself stays, for the readings in which the file is the same."""
+    for package in (reading, *its_views, *(page for view in its_views if (page := getattr(view, "_page", None)) is not None)):
+        for name in [name for name in package.shared if name != "of_unit"]:
+            del package.shared[name]
+
+
+def _handed_on(found: list[Finding], _subject: Package) -> Iterator[Finding]:
+    """The detector of a rule that has run."""
+    return iter(found)
+
+
+def within_budget(rule: Rule, meter: BudgetMeter) -> Rule:
+    """An organisation's rule with a detector that reads its units through `meter`, any other rule as it is. `run_rules` knows
+    such a rule by its detector, which another detector around it hides (`noted`)."""
+    if not is_org_rule(rule):
+        return rule
+    return dataclasses.replace(rule, detect=lambda subject: rule.detect.evaluate(subject, meter))
 
 
 def judge(rule: Rule, package: Package, finding: Finding) -> Finding:
@@ -450,10 +625,58 @@ def recorded(rule: Rule, positions: set[tuple[str, int | None]]) -> Rule:
     return dataclasses.replace(rule, detect=detect)
 
 
+def _older_lines(retained: Iterable[Finding], reported: Collection[_Line] | None) -> frozenset[_Line]:
+    """The lines for which a unit of SW-SKL-009 gives nothing: `reported`, or those of the rule's findings in `retained`."""
+    if reported is not None:
+        return frozenset(reported)
+    return frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
+
+
+def _of_the_units(package: Package, older: Iterable[_Line], tick: Callable[[int, str], None] | None) -> Iterator[Finding]:
+    """What the two units of SW-SKL-009 give for a reading in which the rule itself has a finding on the lines `older`."""
+    given = set(older)
+    for unit in (quoted_findings, plain_findings):
+        for finding in unit(package, frozenset(given), tick):
+            given.add((finding.location.path, finding.location.line))
+            yield finding
+
+
+def with_the_units(rule: Rule, tick: Callable[[int, str], None] | None) -> Rule:
+    """SW-SKL-009 with its two units in one detector, for a repaired reading. Those of the first reading join its result after
+    `run_rules` (`join_quoted_scoped`, `join_plain_spellings`)."""
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        older: set[_Line] = set()
+        for finding in rule.detect(subject):
+            older.add((finding.location.path, finding.location.line))
+            yield finding
+        yield from _of_the_units(subject, older, tick)
+
+    return dataclasses.replace(rule, detect=detect)
+
+
+def beside_the_units(rule: Rule, told: Mapping[_Line, Finding]) -> Rule:
+    """SW-SKL-009 on a repaired reading, without what the units say of the first one: they speak after `run_rules`, so
+    `_join` does not know it yet. `told` gives their findings by line. A finding for one of these lines is left out unless
+    it is graver."""
+
+    def detect(subject: Package) -> Iterator[Finding]:
+        for finding in rule.detect(subject):
+            key = (finding.location.path, finding.location.line)
+            held = told.get(key)
+            if held is not None and SEVERITY_RANK[finding.severity] >= SEVERITY_RANK[held.severity] \
+                    and SEVERITY_RANK[finding.fail_severity()] >= SEVERITY_RANK[held.fail_severity()]:
+                continue
+            yield finding
+
+    return dataclasses.replace(rule, detect=detect)
+
+
 def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
                        max_findings: int, max_per_rule: int, time_meter: Meter | None,
-                       reported: Collection[tuple[str, int | None]] = (),
-                       gave: set[tuple[str, int | None]] | None = None) -> tuple[list[Finding], int]:
+                       reported: Collection[_Line] | None = None,
+                       gave: set[_Line] | None = None,
+                       aside: Callable[[Finding], bool] | None = None) -> tuple[list[Finding], int]:
     """1.40.0: the one call of the SW-SKL-009 unit for a quoted scoped npm name (`rules.skl_009_quoted`), after `run_rules` and
     before the exit steps. Its findings join `retained` only while the result holds fewer findings of the rule than `max_per_rule`
     and fewer in all than `max_findings`; any other is counted in `truncated` like a finding `run_rules` leaves out, and
@@ -461,42 +684,46 @@ def join_quoted_scoped(retained: list[Finding], truncated: int, package: Package
     SW-SKL-009 with its detector replaced by the unit's, so a reading note reaches the finding as it reaches the rule's others.
     The result is sorted again; the clock is read before the unit and ticked by the lines it reads. A finding
     of the older reading that a cap left out is already counted by `run_rules`: `reported` holds the `(path, line)` of every
-    finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are the unit's `older` too, so a line is
-    counted once, as without the unit. `gave` (1.41.0) is a set that receives the `(path, line)` of every finding the unit
-    gives, kept or left out, for the unit that runs after it (`join_plain_spellings`)."""
+    finding the rule gave `run_rules` (`recorded`), kept or not, and those lines are the unit's `older`, so a line is
+    counted once, as without the unit; what the rule found in a repaired reading only is not among them (`beside_the_units`).
+    Without `reported` they are the lines of `retained`. `gave` (1.41.0) is a set that receives the `(path, line)` of every
+    finding the unit gives, kept or left out, for the unit that runs after it (`join_plain_spellings`). `aside` takes a finding
+    that is not to join here, and says whether it did (`scan_skill_package`)."""
     if time_meter is not None:
         time_meter.check()
-    older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
-    older |= frozenset(reported)
+    older = _older_lines(retained, reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: quoted_findings(subject, older, tick)), notes)
     kept = _Kept(retained, max_findings, max_per_rule, truncated)
     for finding in unit.detect(package):
         if gave is not None:
             gave.add((finding.location.path, finding.location.line))
-        kept.add(finding)
+        if aside is None or not aside(finding):
+            kept.add(finding)
     retained.sort(key=_sort_key)
     return retained, kept.truncated
 
 
 def join_plain_spellings(retained: list[Finding], truncated: int, package: Package, rule: Rule, notes: Mapping[str, str], *,
                          max_findings: int, max_per_rule: int, time_meter: Meter | None,
-                         reported: Collection[tuple[str, int | None]] = ()) -> tuple[list[Finding], int]:
+                         reported: Collection[_Line] | None = None,
+                         aside: Callable[[Finding], bool] | None = None) -> tuple[list[Finding], int]:
     """1.41.0: the one call of the SW-SKL-009 unit for plain npm spellings (`rules.skl_009_plain`), after `join_quoted_scoped` and
     before the exit steps, joined exactly as that unit is: only while the result holds fewer findings of the rule than
     `max_per_rule` and fewer in all than `max_findings`, any other counted in `truncated`, the clock read before the unit and
     ticked by the lines it reads, a reading note reaching the finding as it reaches the rule's others. `reported` holds the
-    `(path, line)` of every finding the older reading and the unit of 1.40.0 gave, kept or left out, and those lines (and the
-    SW-SKL-009 findings of `retained`) are the unit's `older`, so a line is counted once, as without the unit."""
+    `(path, line)` of every finding the older reading and the unit of 1.40.0 gave, kept or left out, and those lines are the
+    unit's `older`, so a line is counted once, as without the unit. Without it they are the lines of `retained`. `aside` is that
+    of `join_quoted_scoped`."""
     if time_meter is not None:
         time_meter.check()
-    older = frozenset((finding.location.path, finding.location.line) for finding in retained if finding.rule_id == QUOTED_RULE_ID)
-    older |= frozenset(reported)
+    older = _older_lines(retained, reported)
     tick = time_meter.tick if time_meter is not None else None
     unit = noted(dataclasses.replace(rule, detect=lambda subject: plain_findings(subject, older, tick)), notes)
     kept = _Kept(retained, max_findings, max_per_rule, truncated)
     for finding in unit.detect(package):
-        kept.add(finding)
+        if aside is None or not aside(finding):
+            kept.add(finding)
     retained.sort(key=_sort_key)
     return retained, kept.truncated
 
@@ -604,48 +831,153 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
     try:
         views = package.views(steps) if steps else ()
         second = package.second_view()
-        second_views = second.views(steps) if second is not None and steps else ()
+        repaired = package.repaired_views()
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, package.member_units) from None
-    raw = ordered
-    if views:
-        ordered = tuple(read_through(rule, package, held, time_meter) if (held := _views_for(rule, views)) else rule
-                        for rule in ordered)
-    ordered = tuple(graded(rule, package, max_per_rule) if rule.id in _GRADED and not is_org_rule(rule) else rule
-                    for rule in ordered)
     first_notes = {path: first for path, (first, _second) in package.reading_notes.items() if first is not None}
-    second_notes = {path: note for path, (_first, note) in package.reading_notes.items() if note is not None}
-    ordered = tuple(noted(rule, first_notes) for rule in ordered)
-    if second is not None:  # D55, security review of fold 6: a file with a wide byte order mark is read both ways, each
-        # reading through its own normalising views (verification r6 Z1) and graded against its own Markdown
+    further = second is not None or bool(repaired) or bool(package.unmarked)
+    # the time of an organisation's rules for what earlier versions did not read: the repaired readings, and the text of a file
+    # that is one only as UTF-16. What they read before keeps the time it had (`meter`). Where a file is read in the two ways of
+    # its mark or with decoding errors, earlier versions had no limit: there it is far longer, so that they lose nothing
+    more = BudgetMeter(org_rule_budget)
+    if org_rule_budget is not None and not (second is None and first_notes.keys() <= package.unmarked):
+        meter = BudgetMeter(dataclasses.replace(org_rule_budget, seconds=_LONGER * org_rule_budget.seconds))
 
-        def own(base: Rule) -> Rule:
-            rule = read_through(base, second, held, time_meter) if (held := _views_for(base, second_views)) else base
-            return noted(graded(rule, second, max_per_rule) if base.id in _GRADED and not is_org_rule(base) else rule,
-                         second_notes)
+    def on(at: int, reading: Package, its_views: Sequence[View], notes: Mapping[str, str],
+           time: BudgetMeter | None = None) -> Rule:
+        """A rule as it runs on one reading of the files and the normalised views made of it; one of an organisation within
+        `time`, when there is a limit."""
+        base = ordered[at]
+        rule = read_through(base, reading, held, time_meter) if (held := _views_for(base, its_views)) else base
+        rule = graded(rule, reading, max_per_rule) if base.id in _GRADED and not is_org_rule(base) else rule
+        return noted(rule if time is None else within_budget(rule, time), notes)
 
-        ordered = tuple(read_both(rule, own(base), second, time_meter) for rule, base in zip(ordered, raw, strict=True))
-    reported: set[tuple[str, int | None]] = set()
-    if quoted_at is not None:  # 1.40.0: the lines the rule gives run_rules, whether a cap keeps them or not
-        ordered = ordered[:quoted_at] + (recorded(ordered[quoted_at], reported),) + ordered[quoted_at + 1:]
-    if time_meter is not None:
-        time_meter.stage = "judging"
+    def repaired_only(finding: Finding) -> bool:
+        """Whether a finding of the first reading stands in the text of a file that is one only as UTF-16."""
+        return finding.location.path in package.unmarked and finding.location.line is not None
+
+    def said_of(view: SecondView) -> dict[str, str]:
+        """What the findings of a further reading say of it, by file."""
+        if view is second:
+            return {path: note for path, (_first, note) in package.reading_notes.items() if note is not None}
+        return {unit.path: REPAIRED_NOTES.get(view.stands.get(unit.path, ""), BESIDE_NOTES[view.kind])
+                for unit in view.text_files}
+
+    reported: set[_Line] = set()  # 1.40.0: the lines SW-SKL-009 gives run_rules, whether a cap keeps them or not
+    of_units: frozenset[_Key] = frozenset()  # what the units of SW-SKL-009 give for the package
+    first: set[_Key] = set()  # the findings of the first reading and of the one of a mark, when there are others
+    later: list[Finding] = []  # and those that only a repaired reading gives (`fill_up`)
+    shown: set[str] = set()  # the files of `Package.quiet` in which a further reading shows something
+    accepted: ScanNotice | None = None
+    runs: list[Rule] = []
     try:
-        retained, truncated = run_rules(ordered, package, max_findings=max_findings,
+        if not further:
+            runs = [on(at, package, views, first_notes) for at in range(len(ordered))]
+            if quoted_at is not None:
+                runs[quoted_at] = recorded(runs[quoted_at], reported)
+        else:
+            # D55, security review of fold 6: a file with a wide byte order mark is read both ways, and one that is not clean
+            # UTF-8 in its repaired readings too, each reading through its own normalising views (verification r6 Z1) and graded
+            # against its own Markdown. All rules run on one reading before the next one is taken up, and what they keep of it is
+            # let go: its normalised views, and the answers in `shared`, which are many times as large as the text
+            tick = time_meter.tick if time_meter is not None else None
+            ours = [at for at, rule in enumerate(ordered) if not is_org_rule(rule)]
+            theirs = [at for at, rule in enumerate(ordered) if is_org_rule(rule)]
+            found: dict[int, list[Finding]] = {}
+            told: Mapping[_Line, Finding] = {}  # what the units of SW-SKL-009 give for the package, by line
+
+            def judging(these: Iterable[int] = ours) -> Iterator[int]:
+                for at in these:
+                    if time_meter is not None:
+                        time_meter.stage = "judging"
+                        time_meter.check()
+                    yield at
+
+            def go_through(view: SecondView, found: dict[int, list[Finding]]) -> None:
+                """What the scanner's own rules find in a further reading joins what they found before."""
+                notes = said_of(view)
+                its_views = view.views(steps) if steps else ()
+                for at in judging():
+                    rule = on(at, view, its_views, {} if at == quoted_at else notes)
+                    if at == quoted_at:
+                        rule = noted(rule if view is second else beside_the_units(with_the_units(rule, tick), told), notes)
+                    _join(found[at], rule.detect(view), view, shown)
+                _let_go(view, its_views)
+
+            for at in judging():
+                found[at] = list(on(at, package, views, first_notes).detect(package))
+            accepted = accepted_notice(package)
+            _let_go(package, views)
+            views = ()
+            if second is not None:
+                go_through(second, found)
+            # every rule of an organisation has read what it always read before one of them reads anything more
+            as_ever = package.without_unmarked() if package.unmarked else package
+            as_utf_16 = copy.copy(package)
+            as_utf_16.own_paths = package.unmarked
+            for at in judging(theirs):
+                found[at] = list(on(at, as_ever, (), first_notes, meter).detect(as_ever))
+                if second is not None:
+                    _join(found[at], on(at, second, (), said_of(second), meter).detect(second), second)
+            before = {at: tuple(found[at]) for at in found}
+            if quoted_at is not None:
+                reported.update((finding.location.path, finding.location.line) for finding in found[quoted_at])
+                if repaired or package.unmarked:
+                    told = {(finding.location.path, finding.location.line): finding
+                            for finding in _of_the_units(package, reported, tick)}
+            for view in repaired:
+                go_through(view, found)
+            for at in judging(theirs):
+                if package.unmarked:
+                    found[at] += on(at, as_utf_16, (), first_notes, more).detect(as_utf_16)
+                for view in repaired:
+                    _join(found[at], on(at, view, (), said_of(view), more).detect(view), view, shown)
+            if package.unmarked and _too_many({_key(each) for each in (*itertools.chain(*found.values()), *told.values())},
+                                              max_findings, max_per_rule):
+                # a finding in another file can need the text of one that is a text only as UTF-16: what there is without it is
+                # asked for when places are short, for that is what keeps its place
+                its_views = as_ever.views(steps) if steps else ()
+                alone = {at: list(on(at, as_ever, its_views, first_notes).detect(as_ever)) for at in judging()}
+                _let_go(as_ever, its_views)
+                if second is not None:
+                    go_through(second, alone)
+                before |= {at: tuple(given) for at, given in alone.items()}
+                found = {at: [*before[at], *(each for each in found[at] if each not in held)]
+                         for at in found for held in (frozenset(before[at]),)}
+            of_units = frozenset(map(_key, told.values()))
+            first.update(_key(finding) for finding in told.values() if not repaired_only(finding))
+            for at, rule in enumerate(ordered):
+                as_before = [finding for finding in before[at] if not repaired_only(finding)]
+                first.update(map(_key, as_before))
+                later += [finding for finding, held in itertools.zip_longest(found[at], before[at])
+                          if finding is not held or repaired_only(finding)]
+                runs.append(dataclasses.replace(rule, detect=functools.partial(_handed_on, as_before)))
+        if time_meter is not None:
+            time_meter.stage = "judging"
+        retained, truncated = run_rules(runs, package, max_findings=max_findings,
                                         max_per_rule=max_per_rule, meter=meter, time_meter=time_meter, drop_repeats=True)
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, package.member_units) from None
     if quoted_rule is not None:
         try:
             quoted_gave: set[tuple[str, int | None]] = set()
+
+            def aside(finding: Finding) -> bool:
+                if alone := repaired_only(finding):
+                    later.append(finding)
+                return alone
+
             retained, truncated = join_quoted_scoped(retained, truncated, package, quoted_rule, first_notes,
-                                                     max_findings=max_findings, max_per_rule=max_per_rule, time_meter=time_meter,
-                                                     reported=reported, gave=quoted_gave)
+                                                     max_findings=max_findings, max_per_rule=max_per_rule,
+                                                     time_meter=time_meter, reported=reported, gave=quoted_gave, aside=aside)
             retained, truncated = join_plain_spellings(retained, truncated, package, quoted_rule, first_notes,
                                                        max_findings=max_findings, max_per_rule=max_per_rule,
-                                                       time_meter=time_meter, reported=reported | quoted_gave)
+                                                       time_meter=time_meter, reported=reported | quoted_gave, aside=aside)
         except TimeLimit as exc:
             raise _outer_limit(exc, package.member_units) from None
+    if later:
+        retained, truncated = fill_up(retained, truncated, later, first, max_findings=max_findings, max_per_rule=max_per_rule,
+                                      behind=of_units)
     if package.member_units:  # spec 10.1: the one split of internal paths, at the exit
         retained = [split_member(finding, package.member_units) for finding in retained]
     if truncated:  # spec 2026-12-07 section 5.3, the cap rule: a result that left any finding out marks none
@@ -657,7 +989,11 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         package_hash = None if identified.unhashable else package_sha256(identified.files)
     else:
         sha256, package_hash = folded.sha256, folded.package_sha256
-    accepted = accepted_notice(package)  # 1.34.0: the hosts the setting accepted, shown and never hidden
+    accepted = accepted or accepted_notice(package)  # 1.34.0: the hosts the setting accepted, shown and never hidden
+    not_clean, notices = package.not_clean_with(shown), package.notices
+    if shown:  # the notice names these files too; it is the last one of a package
+        notices = (*(notice for notice in notices if notice.code != NOT_CLEAN),
+                   ScanNotice(NOT_CLEAN, "", not_clean_message(not_clean)))
     # Phase 4 batch B spec 11.4: the single-skill notes of the description lint; an instruction file has no description to lint
     notes = (tuple(lint.single(SkillMeta(root.strip("/"), package.metadata.name, package.metadata.description)))
              if kind == "skill" else ())
@@ -666,14 +1002,16 @@ def scan_skill_package(files: Mapping[str, bytes], rules: RuleSet, *, root: str 
         files_scanned=package.files_scanned - len(left_out & frozenset(files)), rules_version=RULES_VERSION,
         scanner_version=__version__,
         package_sha256=package_hash,
-        org_rules_incomplete=tuple(sorted(meter.incomplete)), lint=notes,
-        notices=package.notices + ((accepted,) if accepted is not None else ()),
+        org_rules_incomplete=tuple(sorted(meter.incomplete | more.incomplete)), lint=notes,
+        notices=notices + ((accepted,) if accepted is not None else ()),
         on_disk=len(frozenset(on_disk) & frozenset(files)),
         unlisted=len(left_out & frozenset(files)),
         programs_unread=tuple(sorted({
             package.member_units[path].container if path in package.member_units else path
-            for path in package.programs_unread | (second.programs_unread if second is not None else set())})),
+            for path in package.programs_unread.union(second.programs_unread if second is not None else (),
+                                                      *(view.programs_unread for view in repaired))})),
         capabilities=can_do.of_package(package) if capabilities else None,
+        not_clean_utf8=not_clean,
     )
 
 
@@ -691,17 +1029,27 @@ _PROSE = (".md", ".mdx", ".markdown", ".mdc", ".txt", ".rst")
 _CONTAINER = re.compile(rb"PK\x03\x04|PK\x05\x06|\x1f\x8b|BZh|\xfd7zXZ|\x28\xb5\x2f\xfd|%PDF|\xff\xfe|\xfe\xff")
 
 
+def _may_name(listed: advisories.Advisories, content: bytes) -> bool:
+    """The quick look of `scan_listed_addresses` at one file: whether it has to be read. A clean text is decoded once."""
+    if _CONTAINER.match(content) or b"\0" in content:
+        return True
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:  # a file with a byte order mark of UTF-16 as well
+        return True
+    return listed.may_name(text)
+
+
 @forgets
 def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisories, *, root: str = "",
                           markdown_paths: Collection[str] = frozenset(), executable_paths: Collection[str] = frozenset(),
                           deadline: Deadline | None = None) -> list[tuple[advisories.Hit, Finding]]:
     """2.0.0: the hosts and addresses an advisory lists in the text files of a skill or in an instruction file: one `SW-ADV-001`
     for each advisory in each file, at the first line that names one. The files are read as `scan_skill_package` reads them, the
-    members of archives and documents included; that reading is made only when a quick look finds a listed name, a container or a
-    text of two bytes a character. Raises what `scan_skill_package` raises for files it does not read."""
-    if not any(_CONTAINER.match(content) or b"\0" in content or content[:2] in (b"\xff\xfe", b"\xfe\xff")
-               or listed.may_name(content.decode("utf-8", "replace"))
-               for content in files.values()):
+    members of archives and documents included and in every reading of each file; that is done only when a quick look finds a
+    listed name, a container or content that is not clean UTF-8. Raises what `scan_skill_package` raises for files it does not
+    read."""
+    if not any(_may_name(listed, content) for content in files.values()):
         return []
     meter = None if deadline is None else Meter(deadline)
     units: Mapping[str, MemberUnit] = {}
@@ -711,14 +1059,18 @@ def scan_listed_addresses(files: Mapping[str, bytes], listed: advisories.Advisor
         units = package.member_units
         second = package.second_view()  # the other reading of a file that starts with a wide byte order mark
         seen: set[tuple[str, str]] = set()
-        for unit in (*package.text_files, *(second.text_files if second is not None else ())):
+        read = [(unit, REPAIRED_NOTES["utf-16"] if unit.path in package.unmarked else None) for unit in package.text_files]
+        read += [(unit, None) for unit in (second.text_files if second is not None else ())]
+        read += [(unit, REPAIRED_NOTES[view.kind]) for view in package.repaired_views() for unit in view.text_files
+                 if unit.path in view.own_paths]
+        for unit, note in read:
             if meter is not None:
                 meter.tick(len(unit.text), unit.path)
             bare = unit.path in markdown_paths or unit.path.lower().endswith(_PROSE) or unit.path in units
             for line, hit in listed.in_text(unit.lines, bare=bare):
                 if (unit.path, hit.advisory.id) not in seen:
                     seen.add((unit.path, hit.advisory.id))
-                    found.append((hit, split_member(advisories.finding(hit, unit.path, line), units)))
+                    found.append((hit, split_member(_with_note(advisories.finding(hit, unit.path, line), note), units)))
     except (TimeLimit, ParserUnavailable) as exc:
         raise _outer_limit(exc, units) from None
     return found
