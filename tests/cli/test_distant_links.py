@@ -389,6 +389,32 @@ def test_a_place_is_the_one_that_the_system_names(tmp_path):
 
 
 @pytest.mark.usefixtures("_windows")
+@pytest.mark.parametrize("target, there", [("./C:/../beside/far", "repo/beside/far"), ("C:/../../beside/far", "beside/far"), ("x/D:/y", "repo/x/D:/y"), ("../../../../../../../../../../../../../../../../nowhere/z", None)])
+def test_no_name_in_a_link_starts_the_way_anew(tmp_path, monkeypatch, target, there):
+    """`os.path.join` of Windows begins again at a name such as `C:`."""
+    (tmp_path / "repo").mkdir()
+    if target.startswith("C:") and os.name == "nt":
+        pytest.skip("Windows writes the whole path into the link that is made")
+    os.symlink(target, tmp_path / "repo" / "l")
+    top = os.path.realpath(tmp_path)
+    expected = os.path.splitdrive(top)[0] + "/nowhere/z" if there is None else f"{top}/{there}"
+    place, join = str(tmp_path / "repo" / "l"), os.path.join
+    monkeypatch.setattr(os.path, "join", lambda first, *rest: join(first, *rest) if not any(part[1:2] == ":" for part in rest) else "elsewhere")
+    assert distant_links.real(place) == expected.replace("/", os.sep)
+    assert distant_links.real(place + os.sep + "C:") == f"{expected}/C:".replace("/", os.sep)
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_way_to_another_computer_is_not_gone_on(tmp_path, monkeypatch):
+    os.symlink(AWAY, tmp_path / "far")
+    os.symlink("far/x", tmp_path / "l")
+    asked, real = [], os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda path, **options: (asked.append(os.path.basename(path)), real(path, **options))[1])
+    assert distant_links.real(str(tmp_path / "l")) == os.path.join(real(tmp_path), "l")
+    assert "far" not in asked and "x" not in asked
+
+
+@pytest.mark.usefixtures("_windows")
 def test_a_long_path_and_a_loop_have_an_end(tmp_path):
     os.symlink("a" + "/b" * 1500, tmp_path / "long")
     os.symlink("x/y", tmp_path / "x")
