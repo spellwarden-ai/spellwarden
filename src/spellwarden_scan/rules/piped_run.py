@@ -582,40 +582,22 @@ def _runs_inside(program: str, text: Text, depth: int) -> bool:
     return next(_rows(textparse.parse("bash", program, text.path, text.package.meter), text, depth=depth + 1), None) is not None
 
 
-_TAKES_A_WORD = frozenset(("--rcfile", "--init-file", "--shell", "--group", "--supp-group", "--user", "--whitelist-environment"))
-
-
-def _program_of_a_shell(kind: str, args: Sequence[str | None]) -> str | None:
-    """The text that `sh -c`, with its options in any order (`-cx`, `-c -e`, `-c --`, `-c -o pipefail`), or `su -c` runs; None where there is none or it is not known."""
-    asked, at = False, 0
-    while at < len(args):
-        word = args[at]
-        at += 1
+def _programs_of_a_shell(kind: str, args: Sequence[str | None]) -> Iterator[str]:
+    """Every word that `sh -c` or `su -c` can take as its program: each one behind an option that holds a `c`, in any order and glued to others, and each
+    one behind a word that is not known. Which of them it is, the options decide (`-c -o pipefail`, two `-c` of `su`); a word too many is a text that
+    runs a download as well."""
+    asked = False
+    for word in args:
         if word is None:
-            return None
-        if word in ("-", "--"):
-            if asked:
-                return args[at] if at < len(args) else None
-            if kind == "sh":
-                return None
-        elif kind == "su" and word.startswith("--command="):
-            return word.partition("=")[2]
-        elif word in _TAKES_A_WORD:
-            at += 1
-        elif kind == "su" and word == "--command":
             asked = True
-        elif word.startswith("--"):
             continue
-        elif word.startswith(("-", "+")):
-            if kind == "su" and word.startswith("-c") and len(word) > 2:
-                return word[2:]
-            asked = asked or "c" in word and word[0] == "-"
-            at += word[-1] in ("oO" if kind == "sh" else "sgGuw")
-        elif asked:
-            return word
-        elif kind == "sh":
-            return None  # a file of its own
-    return None
+        if asked and not word.startswith(("-", "+")):
+            yield word
+        if word.startswith(("-", "+")):
+            head, _, rest = word.partition("=")
+            if kind == "su" and "c" in head:
+                yield rest or word[word.index("c") + 1:]  # `--command=...`, `-c...`
+            asked = asked or "c" in head and (kind == "su" or not word.startswith("--"))
 
 
 _A_COMMAND_BEGINS = re.compile(r"(?:\A|[;&|\n(]|\b(?:then|do|else|exec|eval)\s)\s*\Z")
@@ -644,10 +626,10 @@ def _given_as_program(node: Any, text: Text, depth: int = 0) -> bool:
     sources = name in ("source", ".")
     if not sources and (kind not in _READERS and kind not in ("sh", "pwsh", "su") or kind in ("deno", "tclsh")):
         return False
-    if kind in ("sh", "su") and (program := _program_of_a_shell(kind, words[1:])) is not None and _runs_inside(program, text, depth):
+    if kind in ("sh", "su") and any(_runs_inside(program, text, depth) for program in _programs_of_a_shell(kind, words[1:])):
         return True
     option = _OWN_PROGRAM.get(kind, _PROGRAM_OPTION)
-    before, started = None, False
+    before, started, operands = None, False, 0  # `operands`: how many words belong to an `-o` in front
     for child in node.children:
         if not child.is_named or child.type == "variable_assignment":
             continue
@@ -662,8 +644,15 @@ def _given_as_program(node: Any, text: Text, depth: int = 0) -> bool:
             if any(_prints_a_download(part, text) for part in _begins_with(child)):
                 return True
         started = started or value is not None and _name(value) == name or child == node.child_by_field_name("name") and _name(textread.text(child)) == name
-        if kind == "sh" and started and value is not None and value.startswith(("-", "+")) and before is not None and option.match(before) is not None:
-            continue  # `-c -e`, `-c --`: the program is still to come
+        if kind == "sh" and started and value is not None:
+            waits = before is not None and option.match(before) is not None
+            if value.startswith(("-", "+")):
+                operands += 0 if value.startswith("--") else value.count("o") + value.count("O")
+                if waits:
+                    continue  # `-c -e`, `-c --`: the program is still to come
+            elif waits and operands:
+                operands -= 1
+                continue  # `-c -o pipefail`
         before = value if value is not None else textread.text(child) if child.type == "command_name" else "x"
     return _fed(node, text) and _runs(words, text, 0)
 

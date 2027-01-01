@@ -69,14 +69,15 @@ def _program(word: str) -> str:
     return _OTHER_SPELLING.sub("", re.split(r"[/\\]", word)[-1]).lower()
 
 
-def _filled(text: str, env: dict) -> str:
+def _filled(text: str, env: dict, every: bool = False) -> str:
     """One word of an entry with its references filled in: from the entry's own variables, from the default the reference gives, or, where one
     stands for a whole host that the user sets, by the official registry. In the text of a program a name that is left is the program's own
     (`$1`, or any name that also stands there without its `$`: `for X in ...`, `read X`, `X=...`), so it stays for the reader, who says that it
-    cannot be resolved."""
+    cannot be resolved. With `every` such a name is filled in as well: the other way to read it."""
     program = any(mark.isspace() for mark in text.strip())
-    own = set(_BARE_NAME.findall(text)) if program else set()
-    assigned = {found["name"] for found in _ASSIGNED.finditer(text)} - {found[0] for found in _BOUND_BY_A_COMMAND.finditer(text)} if program else set()
+    bare = _REFERENCE.sub(" ", text) if program and not every else ""
+    own = set(_BARE_NAME.findall(bare))
+    assigned = {found["name"] for found in _ASSIGNED.finditer(text)} - {found[0] for found in _BOUND_BY_A_COMMAND.finditer(bare)} if program else set()
 
     def value(found: re.Match[str]) -> str:
         name = found["braced"] or found["plain"] or found["percent"] or found["asked"]
@@ -95,14 +96,14 @@ def _filled(text: str, env: dict) -> str:
     return _REFERENCE.sub(value, text)
 
 
-def _start_text(entry: McpServerEntry, env: dict | None = None) -> str:
+def _start_text(entry: McpServerEntry, env: dict | None = None, every: bool = False) -> str:
     """The command line as the shell text it amounts to, with `env` its references filled in. `cmd /c npx` is npx, also where the whole command
     is one argument, and bun takes the options of npm."""
     from spellwarden_scan.model import shell_quoted
 
     words = [*(entry.command or "").split(), *entry.args]
     if env is not None:
-        words = [_filled(word, env) for word in words]
+        words = [_filled(word, env, every) for word in words]
     first, rest = (words[0], [shell_quoted(word) for word in words[1:]]) if words else ("", [])
     if _program(first) == "cmd":
         at, begins = 1, ""
@@ -142,11 +143,11 @@ def _sources(config: AgentConfig, entry: McpServerEntry, text: str) -> Iterator[
             continue
         if why is not None:
             yield f"env.{name}", value, why
-    filled = _start_text(entry, entry.env)
-    for why in hook_texts.sources(config, filled):
-        yield "command", text, why
-    for option in _SETTINGS_OPTION.finditer(filled):
-        yield "command", text, f"configuration redirected to {option[2]} by {option[1]}"
+    for filled in dict.fromkeys((_start_text(entry, entry.env, every=True), _start_text(entry, entry.env))):
+        for why in hook_texts.sources(config, filled):
+            yield "command", text, why
+        for option in _SETTINGS_OPTION.finditer(filled):
+            yield "command", text, f"configuration redirected to {option[2]} by {option[1]}"
 
 
 def _placed_by_hand(value: str) -> bool:

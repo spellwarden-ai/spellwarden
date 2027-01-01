@@ -17,6 +17,7 @@
 ### Changed
 
 - **SW-SKL-009 reports a package whose maker is written like a well-known one** in a skill, at high: `npx @modelcontextprotocl/server-github`.
+- **SW-SKL-008, SW-SKL-049 and SW-SKL-005 read one act that is split over the steps of a list**, at medium: credentials read in one step and sent to an address in a later one, something fetched and then run or followed, and a rule with an address that is kept in the agent's memory.
 - **SW-SKL-007 reads the program of a shell that is written on the line**: `bash -c 'eval "$(curl ...)"'` is reported as `eval "$(curl ...)"` always was.
 
 ### Fixed
