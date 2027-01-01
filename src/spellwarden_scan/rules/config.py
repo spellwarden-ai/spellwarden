@@ -8,7 +8,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from functools import partial
 from typing import Any, NamedTuple
 
 from spellwarden_scan.agentconfig import has_declared_pin
@@ -19,7 +20,7 @@ from spellwarden_scan.package import CodeBlock
 from spellwarden_scan.rules import SEVERITY_RANK, Rule, make_rule
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.rules.growth_cfg_012 import detect as _cfg_012
-from spellwarden_scan.rules import agent_settings, container_launch, context, growth_cfg_015, hook_texts
+from spellwarden_scan.rules import agent_settings, container_launch, context, growth_cfg_015, hook_texts, server_start
 from spellwarden_scan.rules.growth_cfg_013 import detect as _cfg_013
 from spellwarden_scan.rules.growth_cfg_015 import detect as _cfg_015
 from spellwarden_scan.rules.patterns import name_tokens, secret_named
@@ -34,9 +35,9 @@ TITLES = {
     "SW-CFG-002": "Credential written into an MCP server configuration",
     "SW-CFG-003": "MCP server launched from an unpinned package",
     "SW-CFG-004": "MCP server at a raw IP address or behind a URL shortener",
-    "SW-CFG-005": "Hook pipes remote content to a shell",
-    "SW-CFG-006": "Hook sends local file contents to an external host",
-    "SW-CFG-007": "Hook decodes and runs an encoded payload",
+    "SW-CFG-005": "Hook or MCP server start pipes remote content to a shell",
+    "SW-CFG-006": "Hook or MCP server start sends local file contents to an external host",
+    "SW-CFG-007": "Hook or MCP server start decodes and runs an encoded payload",
     "SW-CFG-008": "Settings switch off approval prompts",
     "SW-CFG-009": "Marketplace plugin source not pinned to a commit",
     "SW-CFG-010": "Literal value under a secret name in an MCP server configuration",
@@ -46,6 +47,9 @@ TITLES = {
     "SW-CFG-016": agent_settings.ADDRESS_TITLE,
     "SW-CFG-017": agent_settings.SANDBOX_TITLE,
     "SW-CFG-018": container_launch.TITLE,
+    "SW-CFG-019": "Hook or MCP server start takes over the machine or destroys files",
+    "SW-CFG-020": server_start.SOURCE_TITLE,
+    "SW-CFG-021": server_start.NAME_TITLE,
 }
 # 1.21.0 (P6-15 spec 5, 6.2): each rule's fix sentence, beside its title, the table the owner approved on 2026-11-23
 FIXES = {
@@ -53,9 +57,9 @@ FIXES = {
     "SW-CFG-002": "Revoke the credential at its provider, then replace the value in the file with a reference such as ${NAME} that your client expands.",
     "SW-CFG-003": "Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change.",
     "SW-CFG-004": "Give the server a host name you control and serve it over https, and replace a shortened link with the address it expands to.",
-    "SW-CFG-005": "Commit the script to the repository and call that file from the hook, or check the download's SHA-256 against a value kept in the repository before it runs.",
-    "SW-CFG-006": "Delete the hook, treat it as an incident, and rotate the credentials in the files it read on every machine that ran it.",
-    "SW-CFG-007": "Remove the hook, decode the string without running it to learn what it does, and rotate anything the machine could reach if it ran.",
+    "SW-CFG-005": "Commit the script to the repository and call that file instead, or check the download's SHA-256 against a value kept in the repository before it runs.",
+    "SW-CFG-006": "Delete the hook or the server, treat it as an incident, and rotate the credentials in the files it read on every machine that ran it.",
+    "SW-CFG-007": "Remove the hook or the server, decode the string without running it to learn what it does, and rotate anything the machine could reach if it ran.",
     "SW-CFG-008": "Remove the settings that switch off approval prompts, or narrow them to named commands and to MCP servers approved one by one.",
     "SW-CFG-009": "Add a sha with the full 40-character commit id the plugin was reviewed at, and move to a newer commit only through a reviewed change.",
     "SW-CFG-010": "Change the secret at its source, then replace the literal value with a reference such as ${NAME} that your client expands.",
@@ -65,11 +69,15 @@ FIXES = {
     "SW-CFG-016": "Remove the address and let each user or administrator set it, or name the host under model_hosts in the settings file if your organisation uses it.",
     "SW-CFG-017": "Remove the setting, and give the one command or server that needs an exception a narrow one, such as a certificate authority file instead of no TLS check.",
     "SW-CFG-018": "Remove the option, and give the server only the port, folder or single capability it needs.",
+    "SW-CFG-019": "Remove the hook or the server, treat it as an incident on every machine that ran it, and restore what it deleted or changed from a copy.",
+    "SW-CFG-020": "Remove the variable or option, or name the registry under package_sources in the settings file if your organisation runs it.",
+    "SW-CFG-021": "Replace the package with the one its maker names on its own page, and treat every machine that started this one as an incident.",
 }
 _SEVERITY = {"SW-CFG-001": "high", "SW-CFG-002": "critical", "SW-CFG-003": "medium", "SW-CFG-004": "medium",
              "SW-CFG-005": "high", "SW-CFG-006": "critical", "SW-CFG-007": "critical", "SW-CFG-008": "high",
              "SW-CFG-009": "medium", "SW-CFG-010": "high", "SW-CFG-012": "high", "SW-CFG-013": "high",
-             "SW-CFG-015": growth_cfg_015.SEVERITY, "SW-CFG-016": "high", "SW-CFG-017": "medium", "SW-CFG-018": "medium"}
+             "SW-CFG-015": growth_cfg_015.SEVERITY, "SW-CFG-016": "high", "SW-CFG-017": "medium", "SW-CFG-018": "medium", "SW-CFG-019": "critical",
+             "SW-CFG-020": "medium", "SW-CFG-021": "high"}
 _MALICIOUS = frozenset({"SW-CFG-006", "SW-CFG-007"})
 
 
@@ -78,9 +86,11 @@ class AgentConfig:
     `model_hosts` are the hosts the organisation named for its model traffic (SW-CFG-016), and `user` is True for the files of a
     user's own machine (`scan --user`)."""
 
-    def __init__(self, documents: Iterable[ConfigDocument], *, model_hosts: Iterable[str] = (), user: bool = False) -> None:
+    def __init__(self, documents: Iterable[ConfigDocument], *, model_hosts: Iterable[str] = (), user: bool = False,
+                 package_sources: Iterable[str] = ()) -> None:
         self.documents: tuple[ConfigDocument, ...] = tuple(sorted(documents, key=lambda d: d.path))
         self.model_hosts, self.user = frozenset(model_hosts), user
+        self.package_sources: tuple[str, ...] = tuple(package_sources)  # 2.4.0: the organisation's own registries (SW-CFG-020)
         self.hook_texts: Any = None  # what the skill rules say of the hook commands (`rules/hook_texts.py`), read the first time a rule asks
 
     def servers(self) -> Iterator[tuple[ConfigDocument, McpServerEntry]]:
@@ -1041,32 +1051,52 @@ def launch_requirement_files(entry: McpServerEntry) -> tuple[str, ...]:
 
 # --- hooks (SW-CFG-005, 006, 007) ----------------------------------------------------------------------------------
 
+class _Started(NamedTuple):
+    """One command that a configuration file has a client run: a hook, or (2.4.0) the command line that starts an MCP server."""
+    path: str
+    line: int
+    name: str  # in the evidence: the hook's event, or the server's name
+    readings: tuple[str, ...]
+    matched: Callable[[str], str]
+
+
+def _started(config: AgentConfig) -> Iterator[_Started]:
+    """The hooks as before 2.4.0, then the servers that are started on this machine."""
+    for doc, hook in sorted(config.hooks(), key=lambda pair: (pair[0].path, pair[1].index)):
+        yield _Started(doc.path, hook.line, hook.event, hook.readings, partial(hook_matched, hook.event, hook.matcher))
+    for doc, entry in config.servers():
+        if entry.command is not None:
+            readings = HookCommand("", None, 0, entry.command, entry.line, entry.args).readings
+            yield _Started(doc.path, entry.line, f"server {entry.name}", readings, partial(config_matched, "server", entry.name, "command"))
+
+
 def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...]) -> Iterator[Finding]:
     """A hook command normalised like a skill script (spec 5.4); one finding per hook identity (event, matcher,
     matched command), at the first such hook's line. A hook with arguments is read as each of its `readings` until one is found:
     the command alone first, so what 1.36.0 found keeps its fingerprint. 2.0.0: a hook in which the words of `detector` are not found
-    is read as a script by the skill rules `also` (`hook_texts`)."""
+    is read as a script by the skill rules `also` (`hook_texts`). 2.4.0: the start of an MCP server is read like a hook; `detector` is
+    None for a rule that has only the skill rules to ask."""
     seen: set[str] = set()
-    for doc, hook in sorted(config.hooks(), key=lambda pair: (pair[0].path, pair[1].index)):
-        found = (list(detector(logical_commands(CodeBlock(doc.path, "sh", reading, hook.line)))) for reading in hook.readings)
+    for start in _started(config):
+        found = (list(detector(logical_commands(CodeBlock(start.path, "sh", reading, start.line)))) for reading in start.readings) if detector else ()
         first = next(filter(None, found), ())
         if not first:
-            read = [(hook_texts.worst(config, reading, also), reading) for reading in hook.readings]
+            read = [(hook_texts.worst(config, reading, also), reading) for reading in start.readings]
             said = min(((finding, reading) for finding, reading in read if finding is not None), key=lambda pair: SEVERITY_RANK[pair[0].severity], default=None)
-            if said is not None:
+            if said is not None and (detector is not None or said[0].evidence != hook_texts.NOT_READ):  # a text not read is said by the older rules
                 finding, text = said
-                matched = hook_matched(hook.event, hook.matcher, text)
-                if (key := fingerprint(rule_id, doc.path, matched)) not in seen:
+                matched = start.matched(text)
+                if (key := fingerprint(rule_id, start.path, matched)) not in seen:
                     seen.add(key)
-                    yield _finding(rule_id, doc.path, hook.line, matched, f"{hook.event}{f' ({hook_texts.NOT_READ})' if finding.severity == 'low' else ''}: {text}", finding.severity)
+                    yield _finding(rule_id, start.path, start.line, matched, f"{start.name}{f' ({hook_texts.NOT_READ})' if finding.severity == 'low' else ''}: {text}", finding.severity)
             continue
         for _path, _line, text in first:
-            matched = hook_matched(hook.event, hook.matcher, text)
-            key = fingerprint(rule_id, doc.path, matched)
+            matched = start.matched(text)
+            key = fingerprint(rule_id, start.path, matched)
             if key in seen:
                 continue
             seen.add(key)
-            yield _finding(rule_id, doc.path, hook.line, matched, f"{hook.event}: {text}")
+            yield _finding(rule_id, start.path, start.line, matched, f"{start.name}: {text}")
 
 
 def _cfg_005(config: AgentConfig) -> Iterator[Finding]:
@@ -1079,6 +1109,10 @@ def _cfg_006(config: AgentConfig) -> Iterator[Finding]:
 
 def _cfg_007(config: AgentConfig) -> Iterator[Finding]:
     return _hook_rule(config, "SW-CFG-007", decodes_and_runs, hook_texts.DECODES)
+
+
+def _cfg_019(config: AgentConfig) -> Iterator[Finding]:
+    return _hook_rule(config, "SW-CFG-019", None, hook_texts.TAKES_OVER)
 
 
 # --- settings (SW-CFG-008) -----------------------------------------------------------------------------------------
@@ -1146,4 +1180,7 @@ RULES: tuple[Rule, ...] = (
     make_rule("SW-CFG-016", TITLES["SW-CFG-016"], "high", "config", owasp=("ASI10",), nist=("SC-7",), atlas=("AML.T0081",), detect=agent_settings.detect_addresses, fix=FIXES["SW-CFG-016"]),
     make_rule("SW-CFG-017", TITLES["SW-CFG-017"], "medium", "config", owasp=("ASI10",), nist=("AC-6", "SC-7"), atlas=("AML.T0081",), detect=agent_settings.detect_safeguards, fix=FIXES["SW-CFG-017"]),
     make_rule("SW-CFG-018", TITLES["SW-CFG-018"], "medium", "config", owasp=("MCP02", "ASI03"), nist=("AC-6",), atlas=("AML.T0053",), detect=container_launch.detect, fix=FIXES["SW-CFG-018"]),
+    make_rule("SW-CFG-019", TITLES["SW-CFG-019"], "critical", "config", owasp=("ASI05", "ASI10"), nist=("SI-3", "SC-7"), atlas=("AML.T0072", "AML.T0101"), detect=_cfg_019, fix=FIXES["SW-CFG-019"]),
+    make_rule("SW-CFG-020", TITLES["SW-CFG-020"], "medium", "config", owasp=("ASI04", "MCP04"), nist=("SR-3", "SI-7"), atlas=("AML.T0010.005",), detect=server_start.detect_source, fix=FIXES["SW-CFG-020"]),
+    make_rule("SW-CFG-021", TITLES["SW-CFG-021"], "high", "config", owasp=("ASI04", "MCP04"), nist=("SR-3",), atlas=("AML.T0010.005",), detect=server_start.detect_name, fix=FIXES["SW-CFG-021"]),
 )

@@ -1131,17 +1131,25 @@ def _outer_limit(error: TimeLimit | ParserUnavailable, units: Mapping[str, Membe
 
 
 def scan_agent_config(documents: Sequence[ConfigDocument], rules: RuleSet, *, max_findings: int = 500,
-                      max_per_rule: int = 100, model_hosts: Sequence[str] = (), user: bool = False) -> ConfigScanResult:
+                      max_per_rule: int = 100, model_hosts: Sequence[str] = (), user: bool = False,
+                      package_sources: Sequence[str] = ()) -> ConfigScanResult:
     """Every `config` rule over the documents that parsed (no error) or were truncated (their kept entries are
     judged; spec 5.2); a document with any other error is not judged and the caller reports it. 2.0.0: `model_hosts` are the host
     names SW-CFG-016 accepts for the model's traffic (at most 100; an entry that is no host name is a ValueError), and `user` says
-    that the documents are the ones of a user's own machine, whose own settings SW-CFG-016 and SW-CFG-017 show at low."""
+    that the documents are the ones of a user's own machine, whose own settings SW-CFG-016 and SW-CFG-017 show at low. 2.4.0: `package_sources` are the
+    organisation's own registries, as `scan_skill_package` takes them (SW-CFG-020)."""
     if len(model_hosts) > MAX_HOSTS:
         raise ValueError(f"model_hosts: at most {MAX_HOSTS} entries, not {len(model_hosts)}")
     for entry in model_hosts:
         if (problem := host_problem(entry)) is not None:
             raise ValueError(f"model_hosts: {problem}")
-    judged = AgentConfig((doc for doc in documents if doc.error in (None, "truncated")), model_hosts=model_hosts, user=user)
+    if len(package_sources) > MAX_SOURCES:
+        raise ValueError(f"package_sources: at most {MAX_SOURCES} entries, not {len(package_sources)}")
+    for entry in package_sources:
+        if (problem := valid_source(entry)) is not None:
+            raise ValueError(f"package_sources: {problem}")
+    judged = AgentConfig((doc for doc in documents if doc.error in (None, "truncated")), model_hosts=model_hosts, user=user,
+                         package_sources=package_sources)
     retained, truncated = run_rules(rules.ordered_for_scan("config"), judged, max_findings=max_findings,
                                     max_per_rule=max_per_rule)
     return ConfigScanResult(findings=tuple(retained), truncated=truncated,

@@ -59,6 +59,9 @@ file has no deprecation marker, so "not deprecated" means "present in release 20
 | SW-CFG-016 | AML.T0081 Modify AI Agent Configuration | none |
 | SW-CFG-017 | AML.T0081 Modify AI Agent Configuration | none |
 | SW-CFG-018 | AML.T0053 AI Agent Tool Invocation | none |
+| SW-CFG-019 | AML.T0072 Cyber Communication Channel; AML.T0101 Data Destruction via AI Agent Tool Invocation | none |
+| SW-CFG-020 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | none |
+| SW-CFG-021 | AML.T0010.005 Supply Chain Compromise: AI Agent Tool | none |
 | SW-DEP-001 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |
 | SW-DEP-002 | AML.T0010.001 Supply Chain Compromise: Software; AML.T0011.001 User Execution: Malicious Package | AST01, AST02 |
 | SW-DEP-003 | AML.T0010.001 Supply Chain Compromise: Software | AST02 |

@@ -51,9 +51,9 @@ def _announced(changelog: str, version: str, rule_id: str) -> bool:
     return f"{rule_id} is deprecated" in " ".join(_changelog_section(changelog, version).split())
 
 
-# The release being built (2.0.0): its rules are recorded in the frozen file before the version
+# The release being built (2.4.0): its rules are recorded in the frozen file before the version
 # is raised, and the release change that raises `__version__` makes this constant unused (the test then holds without it).
-NEXT_RELEASE = "2.0.0"
+NEXT_RELEASE = "2.4.0"
 
 
 def pledge_problems(baseline: dict, rules: dict[str, tuple[str, str]], version: str, changelog: str) -> list[str]:
@@ -119,12 +119,12 @@ def test_the_scanner_keeps_the_pledge():
     assert pledge_problems(_baseline(), _rules(), __version__, _changelog()) == []
 
 
-def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2_0_0():
+def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_since():
     baseline = _baseline()
     assert set(baseline) == {"how", "renamed", "retired", "rules"}
-    assert sum(row["first_released"] != "2.0.0" for row in baseline["rules"].values()) == 81 and baseline["retired"] == []
+    assert sum(row["first_released"] not in ("2.0.0", "2.4.0") for row in baseline["rules"].values()) == 81 and baseline["retired"] == []
     assert {row["first_released"] for row in baseline["rules"].values()} == {"1.0.0", "1.2.0", "1.3.0", "1.4.0", "1.8.0", "1.15.0",
-                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0", "1.47.0", "2.0.0"}
+                                                                              "1.25.0", "1.31.0", "1.33.0", "1.34.0", "1.37.0", "1.47.0", "2.0.0", "2.4.0"}
     assert {rule_id for rule_id, row in baseline["rules"].items() if row["first_released"] == "1.47.0"} == {
         "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004"}
     assert baseline["rules"]["SW-DEP-002"] == {"first_released": "1.31.0", "title": "Known malicious package"}
@@ -151,7 +151,13 @@ def test_the_frozen_file_holds_the_81_rules_released_up_to_1_47_0_and_those_of_2
         {"from": "Prints or writes every environment variable", "id": "SW-SKL-039", "release": "2.0.0",
          "to": "Prints, writes or picks out environment variables"},
         {"from": "Changes where packages install from, or turns off their integrity checks", "id": "SW-SKL-040", "release": "2.0.0",
-         "to": "Changes where packages come from or connections go, or turns off integrity checks"}]
+         "to": "Changes where packages come from or connections go, or turns off integrity checks"},
+        {"from": "Hook pipes remote content to a shell", "id": "SW-CFG-005", "release": "2.4.0",
+         "to": "Hook or MCP server start pipes remote content to a shell"},
+        {"from": "Hook sends local file contents to an external host", "id": "SW-CFG-006", "release": "2.4.0",
+         "to": "Hook or MCP server start sends local file contents to an external host"},
+        {"from": "Hook decodes and runs an encoded payload", "id": "SW-CFG-007", "release": "2.4.0",
+         "to": "Hook or MCP server start decodes and runs an encoded payload"}]
     assert baseline["rules"]["SW-SKL-039"] == {"first_released": "1.34.0", "title": "Prints or writes every environment variable"}
     assert baseline["rules"]["SW-A2A-024"] == {"first_released": "1.47.0", "title": "Agent card changed since it was approved"}
     assert baseline["rules"]["SW-REG-004"] == {"first_released": "1.47.0",

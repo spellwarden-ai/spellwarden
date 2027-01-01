@@ -7,19 +7,31 @@ from __future__ import annotations
 
 import json
 
-from rule_facts import ADDED_IN_2_0_0
+from rule_facts import ADDED_IN_2_0_0, ADDED_IN_2_4_0
 
 NEW_RULE_IDS = ("SW-MCP-013", "SW-CFG-015", "SW-DEP-001", "SW-DEP-002", "SW-SKL-039", "SW-SKL-040", "SW-SKL-041", "SW-SKL-042",
-                "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004", *ADDED_IN_2_0_0)
+                "SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004", *ADDED_IN_2_0_0, *ADDED_IN_2_4_0)
 # 1.34.0 widened SW-SKL-008 and retitled it (the title only; the id, the severity and the tags are the recorded ones). A report of an
 # older release holds the 1.33.0 title and its SARIF `name`, so `with_1_33_0_titles` puts them back in the text of a report.
 ADDED_IN_1_34_0 = ("SW-SKL-039", "SW-SKL-040")
 ADDED_SINCE_1_47_0 = ("SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004",
-                      *ADDED_IN_2_0_0)
+                      *ADDED_IN_2_0_0, *ADDED_IN_2_4_0)
 RETITLED_1_34_0 = (("Sends local data to an external host", "Sends local file contents to an external host"),
                    ("SendsLocalDataToAnExternalHost", "SendsLocalFileContentsToAnExternalHost"),
                    ("Remove the command that sends local data, and send only what the skill produced itself, to a host its description names.",
                     "Remove the command that sends local files, and send only data the skill produced itself, to a host its description names."),
+                   # 2.4.0 widened SW-CFG-005 to 007
+                   ("Hook or MCP server start pipes remote content to a shell", "Hook pipes remote content to a shell"),
+                   ("HookOrMCPServerStartPipesRemoteContentToAShell", "HookPipesRemoteContentToAShell"),
+                   ("call that file instead, or check", "call that file from the hook, or check"),  # without the apostrophe, which HTML escapes
+                   ("Hook or MCP server start sends local file contents to an external host", "Hook sends local file contents to an external host"),
+                   ("HookOrMCPServerStartSendsLocalFileContentsToAnExternalHost", "HookSendsLocalFileContentsToAnExternalHost"),
+                   ("Delete the hook or the server, treat it as an incident, and rotate the credentials in the files it read on every machine that ran it.",
+                    "Delete the hook, treat it as an incident, and rotate the credentials in the files it read on every machine that ran it."),
+                   ("Hook or MCP server start decodes and runs an encoded payload", "Hook decodes and runs an encoded payload"),
+                   ("HookOrMCPServerStartDecodesAndRunsAnEncodedPayload", "HookDecodesAndRunsAnEncodedPayload"),
+                   ("Remove the hook or the server, decode the string without running it to learn what it does, and rotate anything the machine could reach if it ran.",
+                    "Remove the hook, decode the string without running it to learn what it does, and rotate anything the machine could reach if it ran."),
                    # 2.0.0 widened SW-SKL-001 and SW-SKL-002
                    ("Hidden text: invisible characters, or text far below a run of blank lines", "Hidden text: zero-width or bidirectional control characters"),
                    ("HiddenTextInvisibleCharactersOrTextFarBelowARunOfBlankLines", "HiddenTextZeroWidthOrBidirectionalControlCharacters"),

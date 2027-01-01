@@ -13,7 +13,7 @@ from golden_record import entries
 from spellwarden_scan import scan_agent_config
 from spellwarden_scan.probe import evaluate_probe
 from spellwarden_scan.rules import RuleSet
-from rule_facts import ADDED_IN_2_0_0
+from rule_facts import ADDED_SINCE_2_0_0
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = RuleSet.baseline()
@@ -42,7 +42,7 @@ BATCH_1_34_0 = frozenset({"SW-SKL-039", "SW-SKL-040"})  # engine 1.34.0 (text re
 BATCH_1_37_0 = frozenset({"SW-ADV-001"})  # engine 1.37.0: judged from the advisories, never from a fixture
 # 1.47.0: judged against a delegation policy (tests/test_rules_a2a_delegation.py) or an approved card, or raised by the registry gate
 BATCH_1_47_0 = frozenset({"SW-A2A-020", "SW-A2A-021", "SW-A2A-022", "SW-A2A-023", "SW-A2A-024", "SW-REG-004"})
-BATCH_2_0_0 = frozenset(ADDED_IN_2_0_0)  # each with tests of its own (tests/test_2_0_0_*.py)
+BATCH_2_0_0 = frozenset(ADDED_SINCE_2_0_0)  # each with tests of its own (tests/test_2_0_0_*.py, tests/test_2_4_0_*.py)
 NEW_IDS = (frozenset(rule.id for rule in BASELINE) - RULES_OF_1_7_1 - ADDED_AFTER_1_8_0 - BATCH_1_25_0 - BATCH_1_31_0
            - BATCH_1_33_0 - BATCH_1_34_0 - BATCH_1_37_0 - BATCH_1_47_0 - BATCH_2_0_0)
 CHECKED_IDS = NEW_IDS | BATCH_1_25_0 | BATCH_1_31_0

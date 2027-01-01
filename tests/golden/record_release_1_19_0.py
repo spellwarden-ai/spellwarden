@@ -20,9 +20,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-# 2.0.0 adds the fixtures of its new rules (`rule_facts.FIXTURES_ADDED_IN_2_0_0`)
+# 2.0.0 adds the fixtures of its new rules (`rule_facts.FIXTURES_ADDED_SINCE_2_0_0`)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rule_facts import FIXTURES_ADDED_IN_2_0_0  # noqa: E402
+from rule_facts import FIXTURES_ADDED_SINCE_2_0_0  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 GOLDEN = HERE / "1.19.0"
@@ -39,7 +39,7 @@ ADDED_IN_1_34_0: tuple[str, ...] = tuple(f"fixtures/skills/SW-SKL-{number}/{side
                                          for side in ("positive", "negative"))
 ADDED_AFTER_1_19_0: tuple[str, ...] = ("fixtures/repos/follow-links/repo", "fixtures/config/SW-CFG-015/positive",
                                        "fixtures/config/SW-CFG-015/negative", *ADDED_IN_1_33_0, *ADDED_IN_1_34_0,
-                      *FIXTURES_ADDED_IN_2_0_0)
+                      *FIXTURES_ADDED_SINCE_2_0_0)
 HOME_AS_OF = "2026-11-23"
 PLATFORMS = {"linux": "linux", "macos": "darwin", "windows": "win32"}
 # The released `scan --user`, run with the released source first on the path; argv: the home, the platform and the date.

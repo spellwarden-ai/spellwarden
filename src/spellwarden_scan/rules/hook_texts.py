@@ -1,4 +1,4 @@
-"""2.0.0, for SW-CFG-005 to 007: a hook command read as the shell script it is, with the readers of the skill rules.
+"""2.0.0, for SW-CFG-005 to 007 and, since 2.4.0, 019: a hook command, or the command that starts an MCP server, read as the shell script it is, with the readers of the skill rules.
 
 The three rules first look for the words they always looked for. A hook in which they find nothing is read here: a download that reaches a
 shell in any spelling SW-SKL-007 knows, or that is saved and run (SW-SKL-049, SW-SKL-037), a file that leaves (SW-SKL-008), a payload that is decoded
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 RUNS_REMOTE = ("SW-SKL-007", "SW-SKL-037", "SW-SKL-049")
 SENDS = ("SW-SKL-008",)
 DECODES = ("SW-SKL-004", "SW-SKL-014", "SW-SKL-051")
+TAKES_OVER = ("SW-SKL-043", "SW-SKL-044", "SW-SKL-050", "SW-SKL-052")
 HOOK_TEXT = 100_000  # characters of one hook
 HOOKS_TEXT = 1_000_000  # and of all hooks of one scan
 SECONDS = 30.0  # for all hooks of one scan
@@ -34,7 +35,7 @@ class _Read:
     def __init__(self) -> None:
         from spellwarden_scan.rules import RuleSet, skill  # the skill rules import what the config rules import
 
-        wanted = {*RUNS_REMOTE, *SENDS, *DECODES}
+        wanted = {*RUNS_REMOTE, *SENDS, *DECODES, *TAKES_OVER}
         self.rules = RuleSet(rule for rule in skill.RULES if rule.id in wanted)
         self.held: dict[str, tuple[Finding, ...] | None] = {}
         self.left = HOOKS_TEXT
@@ -72,4 +73,4 @@ def worst(config: AgentConfig, text: str, rules: Collection[str]) -> Finding | N
     return min(kept, key=lambda finding: _ABOVE_LOW.index(finding.severity), default=None)
 
 
-__all__ = ["DECODES", "NOT_READ", "RUNS_REMOTE", "SENDS", "worst"]
+__all__ = ["DECODES", "NOT_READ", "RUNS_REMOTE", "SENDS", "TAKES_OVER", "worst"]
