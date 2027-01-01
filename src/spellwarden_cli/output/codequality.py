@@ -21,6 +21,7 @@ ADVISORY_CHECK = "spellwarden-advisories"
 PROBE_CHECK = "spellwarden-probe"
 DELEGATION_CHECK = "spellwarden-delegation"
 DEPENDENCY_FOLDERS_CHECK = "spellwarden-dependency-folders"
+TEXT_CHECK = "spellwarden-text"
 
 
 def render(report: Report) -> str:
@@ -51,9 +52,11 @@ def render(report: Report) -> str:
     if said and issues:
         issues[0]["description"] += "\n" + "\n".join(said)
     elif said:
-        codes = {notice.code for notice in shown} - {"dependency_dir_skipped"}  # beside another notice it changes no name
+        told = {notice.code for notice in shown}
+        codes = told - {"dependency_dir_skipped", "text_not_clean_utf8"}  # beside another notice they change no name
         of_a_policy = (*DELEGATION_NOTICES, *SIGNATURE_NOT_CHECKED)
-        check = (DEPENDENCY_FOLDERS_CHECK if not codes else ADVISORY_CHECK if codes.intersection(ADVISORY_NOTICES)
+        named = TEXT_CHECK if "text_not_clean_utf8" in told else DEPENDENCY_FOLDERS_CHECK
+        check = (named if not codes else ADVISORY_CHECK if codes.intersection(ADVISORY_NOTICES)
                  else PROBE_CHECK if codes.difference(of_a_policy) else DELEGATION_CHECK)
         issues.append({"description": "\n".join(said), "check_name": check,
                        "fingerprint": hashlib.sha256(check.encode()).hexdigest(), "severity": "info",

@@ -230,3 +230,12 @@ def test_every_format_shows_the_notice_once(name):
     else:
         assert CODE in text
     assert report.exit_code() == report_of([make()]).exit_code()
+
+
+def test_the_notice_on_unclean_text_names_its_own_check():
+    text = Notice("text_not_clean_utf8", "", "Not clean UTF-8, judged in repaired readings too, save as UTF-8 (1 file): skills/x/SKILL.md")
+    for notices in ([text], [text, skipped("node_modules")], [skipped("node_modules"), text]):
+        issue, = issues(*notices)
+        assert (issue["check_name"], issue["severity"]) == ("spellwarden-text", "info")
+    issue, = issues(text, Notice("reference_not_judged", "", "one"))
+    assert issue["check_name"] == codequality.PROBE_CHECK

@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from spellwarden_scan.evidence import mask_credentials
 
-from spellwarden_cli import escape, paths
+from spellwarden_cli import distant_links, escape, paths
 from spellwarden_cli.presets import PRESETS
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import FAIL_ON
@@ -1077,7 +1077,8 @@ def gitlab_argv(env: Mapping[str, str], notices: list[Notice] | None = None
     if preset and preset not in PRESETS:
         problems.append(f"input preset: {escape.terminal(preset)!r} is not one of {', '.join(PRESETS)}, or empty")
     argv = ["scan", path, "--fail-on", fail_on]
-    if locked == "true" or (locked == "auto" and os.path.isfile(os.path.join(path, ".spellwarden", "lock.json"))):
+    lock = os.path.join(path, ".spellwarden", "lock.json")  # not asked for behind a link to another computer
+    if locked == "true" or (locked == "auto" and not distant_links.followed_away(lock) and os.path.isfile(lock)):
         argv.append("--locked")
     argv.append("--probe" if probe == "true" else "--no-probe")
     argv.append("--probe-private" if private == "true" else "--no-probe-private")
@@ -1107,7 +1108,10 @@ def _not_the_commits(root: str, env: Mapping[str, str]) -> str | None:
     job has just removed them, also where the commit holds them."""
     from spellwarden_cli import attest_files
 
-    folder = os.path.realpath(os.curdir)
+    distant = distant_links.found_in(root)  # before git looks into the folder; the scan refuses it then
+    if distant is not None:
+        return f"{distant} leads to another computer"
+    folder = distant_links.real(os.curdir)
     return attest_files.cause(root, env.get("CI_COMMIT_SHA", ""), env.get("CI_PROJECT_DIR", ""),
                               frozenset(os.path.join(folder, output) for _, output in GITLAB_OUTPUTS))
 

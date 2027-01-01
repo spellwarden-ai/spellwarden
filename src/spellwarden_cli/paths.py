@@ -12,6 +12,8 @@ from collections.abc import Callable, Iterator
 
 from spellwarden_scan.relpath import UnsafePath, contain
 
+from spellwarden_cli import distant_links
+
 _HAS_DIR_FD: bool = os.open in os.supports_dir_fd
 _WINDOWS: bool = sys.platform == "win32"
 _BEFORE_OPEN: Callable[[str], None] | None = None  # test hook: called with the relative path just before opening
@@ -97,9 +99,9 @@ def read_link(root: str, relative: str, *, max_bytes: int) -> bytes:
         finally:
             os.close(dir_fd)
     else:
-        base = os.path.realpath(root)
+        base = distant_links.real(root)
         directory = os.path.join(base, *parent.split("/")) if parent else base
-        if os.path.normcase(os.path.realpath(directory)) != os.path.normcase(directory):
+        if os.path.normcase(distant_links.real(directory)) != os.path.normcase(directory):
             raise UnsafePath(f"{contained}: symlink")
         if os.path.islink(os.path.join(directory, name)):
             target = os.readlink(os.path.join(directory, name))
@@ -164,7 +166,9 @@ def _say_what_is_there(base: str, relative: str, exc: OSError) -> None:
 def _open_checked(root: str, relative: str) -> int:
     """Windows (no `dir_fd`): open, then require that the real path of what was opened is the expected path
     and that the handle and that path are one file; a link anywhere makes the real path differ."""
-    base = os.path.realpath(root)
+    if distant_links.followed_away(os.path.join(root, *relative.split("/"))):  # 2.3.0: before anything follows it
+        raise UnsafePath(f"{relative}: symlink")
+    base = distant_links.real(root)
     expected = os.path.join(base, *relative.split("/"))
     try:
         fd = os.open(expected, os.O_RDONLY | _BINARY)
@@ -172,7 +176,7 @@ def _open_checked(root: str, relative: str) -> int:
         _say_what_is_there(base, relative, exc)
         raise
     try:
-        actual = os.path.realpath(expected)
+        actual = distant_links.real(expected)
         if os.path.normcase(actual) != os.path.normcase(expected):
             raise UnsafePath(f"{relative}: symlink")
         opened, named = os.fstat(fd), os.stat(actual, follow_symlinks=False)

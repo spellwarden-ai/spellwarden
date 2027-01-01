@@ -35,7 +35,8 @@ from spellwarden_scan.identity import is_skill_name_variant as _is_skill_name_va
 from spellwarden_scan.relpath import UnsafePath, contain
 
 from spellwarden_cli import (
-    closed_folders, dependency_folders, framework_code, instruction_files, manifest_files, nested_repositories, paths, userdocs)
+    closed_folders, dependency_folders, distant_links, framework_code, instruction_files, manifest_files, nested_repositories,
+    paths, userdocs)
 from spellwarden_cli.files import FILE_MAX, FileEntry, FileSet, inside_installed, source_times
 from spellwarden_cli.report import Notice
 
@@ -719,8 +720,8 @@ class _Builder:
         through the link; it says only which path of the file set stands for it."""
         try:
             if self.real_top is None:
-                self.real_top = os.path.realpath(self.fileset.root)
-            place = os.path.realpath(_on_disk_path(self.real_top, link))
+                self.real_top = distant_links.real(self.fileset.root)
+            place = distant_links.real(_on_disk_path(self.real_top, link))
         except (OSError, ValueError):  # it cannot be followed
             return _End(link)
         if not dependency_folders.inside(place, self.real_top):
@@ -941,7 +942,7 @@ class _Builder:
         a root that cannot be resolved refuses every link target (fail closed)."""
         if self.real_root is None:
             try:
-                self.real_root = _parts(os.path.realpath(self.fileset.root))
+                self.real_root = _parts(distant_links.real(self.fileset.root))
             except (OSError, ValueError) as exc:
                 raise UnsafePath(f"the scan root cannot be resolved ({type(exc).__name__})") from exc
         return self.real_root
@@ -2646,7 +2647,7 @@ class _Readers:
         def judged(path: str, place: str) -> bool:
             if path in files:
                 return True
-            real, top = os.path.realpath(place), builder.real_top or ""
+            real, top = distant_links.real(place), builder.real_top or ""
             if not dependency_folders.inside(real, top):
                 return _is_linked_interpreter(path)
             end = os.path.relpath(real, top).replace(os.sep, "/")

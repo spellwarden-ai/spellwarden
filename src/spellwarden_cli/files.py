@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from spellwarden_scan import bytecode, containers, identity
 from spellwarden_scan._unicode import normal_form
 
-from spellwarden_cli import clients, dependency_folders, instruction_files, nested_repositories, paths
+from spellwarden_cli import clients, dependency_folders, distant_links, instruction_files, nested_repositories, paths
 from spellwarden_cli.report import Notice
 from spellwarden_cli.settings import Settings, glob_match
 
@@ -203,7 +203,7 @@ def git_layout(root: str, *, whole: bool = False) -> bool:
         held = {name for name in names if os.path.lexists(os.path.join(folder, name))}
         return "HEAD" in held and (len(held) > 1 if not whole else "commondir" in held or {"objects", "refs"} <= held)
 
-    current = os.path.realpath(root)
+    current = distant_links.real(root)
     while not os.path.lexists(os.path.join(current, ".git")):
         if is_layout(current):
             return True
@@ -228,7 +228,7 @@ def find_git(platform: str = sys.platform, top: str | tuple[str, ...] | None = N
             continue
         for name in names:
             candidate = os.path.join(directory, name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not distant_links.followed_away(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return None
 
@@ -297,6 +297,7 @@ def _outside(path: str, top: str) -> list[str]:
     """The entries of `path`, a `PATH`, that are absolute and lie outside the work tree at `top`."""
     inside = _real(top)
     return [entry for entry in path.split(os.pathsep) if os.path.isabs(entry.strip('"'))
+            and not distant_links.followed_away(entry.strip('"'))
             and not (_real(entry.strip('"')) + os.sep).startswith(inside.rstrip(os.sep) + os.sep)]
 
 
@@ -310,7 +311,7 @@ def _systems_ssh(command: str, env: Mapping[str, str], top: str) -> str:
     for entry in _outside(env.get("PATH", os.defpath), top):
         for name in names:
             candidate = os.path.join(entry.strip('"'), name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not distant_links.followed_away(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 # as written: a `..` behind a link of the folder leads elsewhere for the shell than it does on paper
                 same = os.path.normcase(candidate) == os.path.normcase(match[1])
                 return "ssh" + match[2] if same else command
@@ -483,7 +484,7 @@ class _LinkedWorktrees:
 
 
 def _real(path: str) -> str:
-    return os.path.normcase(os.path.realpath(path))
+    return os.path.normcase(distant_links.real(path))
 
 
 def _same_file(one: str, other: str) -> bool:
@@ -533,7 +534,7 @@ def installed_directories(root: str, env: Mapping[str, str], platform: str = sys
         return ()
     found: set[str] = set()
     for location in clients.installed_skill_locations(home, clients.platform_of(platform), env):
-        for here, there in ((root, location), (os.path.realpath(root), os.path.realpath(location))):
+        for here, there in ((root, location), (distant_links.real(root), distant_links.real(location))):
             if clients.relative_to(here, there) is not None:
                 return ("",)
             below = clients.relative_to(there, here)
@@ -605,7 +606,7 @@ def cache_listing(root: str, entries: Sequence[FileEntry], *, git: bool, links: 
     for known_path in known:
         folded.setdefault(known_path.lower(), []).append(known_path)
     tracked = {entry.path for entry in entries if entry.tracked} | {link.path for link in links if link.tracked}
-    real_root = os.path.realpath(root)
+    real_root = distant_links.real(root)
     directories: dict[str, bool] = {}
     for path in listed:
         if _skipped_below(path, skip):
@@ -784,7 +785,7 @@ def _spelled_as_on_disk(top: str, inside: str, names: dict[str, frozenset[str]] 
     `Skills` opens `skills`, but git compares names as they are written and would list nothing. `names` keeps what each directory
     holds from one question to the next."""
     names = {} if names is None else names
-    current = os.path.realpath(top)
+    current = distant_links.real(top)
     for name in inside.split("/"):
         try:
             if current not in names:
@@ -956,7 +957,7 @@ def _git_listing(executable: str, top: str, root: str, notices: list[Notice], er
     only: tuple[str, ...] = ()
     start = root
     if git_layout(root):
-        inside = os.path.relpath(os.path.realpath(root), os.path.realpath(top)).replace(os.sep, "/")
+        inside = os.path.relpath(distant_links.real(root), distant_links.real(top)).replace(os.sep, "/")
         if inside == ".." or inside.startswith("../") or os.path.isabs(inside) or not _spelled_as_on_disk(top, inside):
             raise _GitFailed(GIT_LAYOUT)
         prefix, only, start = os.fsencode(inside + "/"), ("--", inside), top

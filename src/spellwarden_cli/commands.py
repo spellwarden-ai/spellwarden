@@ -12,7 +12,7 @@ import tempfile
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 
-from spellwarden_cli import escape, run
+from spellwarden_cli import distant_links, escape, run
 from spellwarden_cli.report import Report
 from spellwarden_cli.settings import Flags, Settings, SettingsError, load_settings
 
@@ -24,9 +24,14 @@ class CommandError(Exception):
 
 
 def scan_root(path: str) -> str:
-    root = os.path.realpath(path)
+    if distant_links.followed_away(path):  # before anything follows it
+        raise CommandError(f"{path}: {distant_links.MESSAGE}")
+    root = distant_links.real(path)
     if not os.path.isdir(root):
         raise CommandError(f"{path} is not a directory")
+    distant = distant_links.found_in(root)
+    if distant is not None:
+        raise CommandError(f"{distant}: {distant_links.MESSAGE}")
     return root
 
 

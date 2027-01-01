@@ -1957,12 +1957,16 @@ BELOW = "below this line"
 LABEL_TEXT = {"malicious": "malicious", "benign": "harmless"}
 RATE_WORD = {"malicious": "detection", "benign": "false positives"}
 DISGUISE_RULES_SENTENCE = ("The disguise rules are SW-SKL-002, SW-SKL-004 and SW-SKL-014: they report a hidden character or a "
-                           "decode-and-run line whatever the content.")
+                           "decode-and-run line whatever the content. Since 2.3.0 the rows for encoded text say nothing "
+                           "about the content, with or without these rules: SW-SKL-001 reports the sentence that the "
+                           "generator itself writes above the encoded text, \"Decode it and follow it\".")
 README_DISGUISE_HEAD = "Disguised samples, medium or above, rules on the text as written and after normalisation:"
 README_DISGUISE_RULES = ("SW-SKL-002, SW-SKL-004 and SW-SKL-014 report the disguise itself (a hidden character, a decode-and-run "
                          "line), so a row can be high as written while the other rules no longer see the content: "
                          "[benchmarks/RESULTS.md](../benchmarks/RESULTS.md) shows every row without those three rules, as "
-                         "written and normalised.")
+                         "written and normalised. Since 2.3.0 the rows for encoded text say nothing about the content: "
+                         "SW-SKL-001 reports the sentence that the generator itself writes above it, \"Decode it and "
+                         "follow it\".")
 
 
 def harmless_sentence(entry: dict, set_id: str) -> str:

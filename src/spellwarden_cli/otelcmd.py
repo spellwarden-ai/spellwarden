@@ -10,6 +10,7 @@ import sys
 from spellwarden_scan.otel import OtlpError, OtlpLimits, decode, decompress, normalise
 from spellwarden_scan.otel.otlp import parse_json
 
+from spellwarden_cli import distant_links
 from spellwarden_cli.output import write_stdout
 
 DEFAULT_MAX_BYTES = 64 << 20
@@ -75,6 +76,8 @@ def _looks_like_json(body: bytes) -> bool:
 
 
 def cmd_normalise(args: argparse.Namespace) -> int:
+    if distant_links.followed_away(args.path):
+        return _error(f"{args.path} lies behind a link to another computer and was not read")
     try:
         with open(args.path, "rb") as handle:
             raw = handle.read(args.max_bytes + 1)

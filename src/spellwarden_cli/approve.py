@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 from spellwarden_scan import ProbeResult, guardline, mcp_entries, pins, toolhash
 from spellwarden_scan.mcp_entries import NO_CAPS
 
-from spellwarden_cli import escape, serverproc
+from spellwarden_cli import distant_links, escape, serverproc
 
 if TYPE_CHECKING:
     from spellwarden_cli.discover import Discovery
@@ -167,8 +167,10 @@ def launch_of(found: Discovery, item: str, root: str, environ: Mapping[str, str]
         if line.item is not None and line.item != item:  # 1.34.0: an `--org-pins` guard line may name no item
             raise ApprovalError(f"the guard line of {item} names the pin {line.item}")
         if line.lock is not None:  # 1.31.0 review m4: the pin goes where the guard reads it, or not at all
-            named = os.path.realpath(os.path.join(root, line.lock))
-            written_to = os.path.realpath(os.path.join(root, LOCK_FILE))
+            if distant_links.named_away(os.path.join(root, line.lock), root):
+                raise ApprovalError(f"{item}: the guard line's --lock leads to another computer; leave it out and approve again")
+            named = distant_links.real(os.path.join(root, line.lock))
+            written_to = distant_links.real(os.path.join(root, LOCK_FILE))
             if os.path.normcase(named) != os.path.normcase(written_to):
                 raise ApprovalError(f"{item}: the guard line's --lock names {named}, and the approval writes {written_to}; "
                                     "the guard would never read the pin. Point --lock at that file (in Cursor "

@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from spellwarden_cli import clients
+from spellwarden_cli import clients, distant_links
 
 APP = "spellwarden"
 
@@ -111,7 +111,7 @@ def inside_working_directory(directory: str, cwd: str, base: str) -> bool:
     """Whether the organisation directory `directory` lies inside the working directory `cwd`, which a server's project
     controls, all three resolved through links: true when it does, unless `cwd` is `base` (the account's directory) or above it
     (a client that starts its servers in the home directory or the root, where no project supplies the file)."""
-    real, here, own = (os.path.normcase(os.path.realpath(path)) for path in (directory, cwd, base))
+    real, here, own = (os.path.normcase(distant_links.real(path)) for path in (directory, cwd, base))
     return _within(real, here) and not _within(own, here)
 
 
