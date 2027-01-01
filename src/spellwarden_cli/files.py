@@ -228,7 +228,7 @@ def find_git(platform: str = sys.platform, top: str | tuple[str, ...] | None = N
             continue
         for name in names:
             candidate = os.path.join(directory, name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not distant_links.followed_away(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return None
 
@@ -311,7 +311,7 @@ def _systems_ssh(command: str, env: Mapping[str, str], top: str) -> str:
     for entry in _outside(env.get("PATH", os.defpath), top):
         for name in names:
             candidate = os.path.join(entry.strip('"'), name)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            if not distant_links.followed_away(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 # as written: a `..` behind a link of the folder leads elsewhere for the shell than it does on paper
                 same = os.path.normcase(candidate) == os.path.normcase(match[1])
                 return "ssh" + match[2] if same else command

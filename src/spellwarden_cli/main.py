@@ -678,8 +678,8 @@ def main(argv: list[str] | None = None, *, notices: tuple[Notice, ...] = ()) -> 
     try:
         behind = distant_links.named_in(args, os.environ)
         if behind is not None:
-            _stderr(f"error: {escape.terminal(behind)} lies behind a link to another computer, so nothing was read or written. "
-                    "Remove the link, or name the real address if you trust it")
+            _stderr(f"error: {escape.terminal(behind)} lies behind a link, or holds one, to another computer. "
+                    "Nothing was read or written. Remove the link, or name the real address if you trust it")
             return 2
         return int(args.handler(args))
     except KeyboardInterrupt:

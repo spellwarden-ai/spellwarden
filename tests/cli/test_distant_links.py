@@ -250,6 +250,94 @@ def test_a_link_that_cannot_be_read_counts_as_leading_there(repo, monkeypatch):
     assert distant_links.found_in(str(repo)) == "a"
 
 
+ONE_FOLDER = pytest.mark.skipif(os.name == "nt", reason="one folder for Windows")
+MADE_WHOLE = pytest.mark.skipif(os.name == "nt", reason="Windows writes the whole path into the link that is made")
+ROWS = {f"row/{number}": str(number + 1) if number < 39 else "." for number in range(40)}
+
+
+@pytest.mark.usefixtures("_windows")
+@pytest.mark.parametrize("links, found", [
+    # a `..` behind a link: on disk it leads to the folder above the link's end, on paper to the one the link stands in
+    ({"repo/in": "../far/deep", "repo/l": "in/../x", "far/x": AWAY}, "l"), ({"repo/in": "../far/deep", "repo/l": "in/../../y", "y": AWAY}, "l"),
+    ({"repo/in": "../far/deep", "repo/l": "in/../../far/z"}, None),
+    # a folder whose name begins with that of the scanned one, and two that differ in the case of a letter or for `normcase`
+    ({"repo/l": "../repo2", "repo2/x": AWAY}, "l/x"), pytest.param({"repo/l": "../Repo", "Repo/x": AWAY}, "l/x", marks=ONE_FOLDER),
+    ({"repo/b": "../far/k", "repo/l": "../far/\u212a", "far/k/y": "..", "far/\u212a/x": AWAY}, "l/x"),
+    # two rows of forty links in one path, and one of them
+    ({**ROWS, "repo/l": "../row/0/0"}, "l"), ({**ROWS, "repo/l": "../row/0"}, None),
+    # what the usual calls of Windows make another name of, and a path from a folder that only the program knows
+    ({"repo/l": "../far/x "}, "l"), ({"repo/l": "../far/x."}, "l"), ({"repo/l": "../far/x./y"}, "l"), ({"repo/l": ".../y"}, "l"),
+    pytest.param({"repo/l": "C:..\\far\\x"}, "l", marks=MADE_WHOLE), pytest.param({"repo/l": "C:"}, "l", marks=MADE_WHOLE), ({"repo/l": "./../far/.x/y.z"}, None),
+    ({"repo/l": "../far/x::$INDEX_ALLOCATION"}, "l"), ({"repo/l": "../far/x:$I30:$INDEX_ALLOCATION/y"}, "l"),
+], ids=str)
+def test_where_small_sets_of_links_lead(tmp_path, links, found):
+    for folder in ("repo", "far/deep"):
+        (tmp_path / folder).mkdir(parents=True)
+    for place, target in links.items():
+        (tmp_path / place).parent.mkdir(parents=True, exist_ok=True)
+        link(tmp_path / place, target)
+    assert distant_links.found_in(str(tmp_path / "repo")) == found
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_link_that_leads_away_does_so_each_time_it_is_asked_for(repo):
+    link(repo / "a", "b")
+    link(repo / "b", AWAY)
+    walk = distant_links._Walk()
+    for name in ("a", "b", "a", "a"):
+        assert distant_links._followed_away(str(repo / name), walk), name
+
+
+@pytest.mark.usefixtures("_windows")
+@pytest.mark.parametrize("error, away", [(PermissionError(13, "no"), True), (FileNotFoundError(2, "no"), False)])
+def test_a_place_that_nobody_may_ask_for_counts_as_leading_there(repo, monkeypatch, error, away):
+    link(repo / "a", "b")
+    real = os.lstat
+
+    def lstat(place, **options):
+        if str(place).endswith("b"):
+            raise error
+        return real(place, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert distant_links._followed_away(str(repo / "a")) is away
+
+
+@pytest.mark.usefixtures("_windows")
+@pytest.mark.parametrize("words", ["verify skills --attestations given", "scan skills --osv-db given", "osv download given"])
+@pytest.mark.parametrize("target", [AWAY, "../on"])
+def test_a_folder_that_an_option_names_holds_none(repo, monkeypatch, capsys, words, target):
+    (repo / "given").mkdir()
+    link(repo / "on", AWAY)
+    link(repo / "given" / "a.sigstore.json", target)
+    monkeypatch.chdir(repo)
+    assert main.main(words.split()) == 2
+    assert "given lies behind a link, or holds one, to another computer" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("_windows")
+def test_a_program_that_is_such_a_link_is_passed_over(tmp_path, monkeypatch):
+    for folder in ("one", "two"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "two" / "git").write_text("#!/bin/sh\n", encoding="utf-8")
+    (tmp_path / "two" / "git").chmod(0o755)
+    link(tmp_path / "one" / "git", AWAY)
+    real = os.path.isfile
+    monkeypatch.setattr(os.path, "isfile", lambda path: pytest.fail(f"followed {path}") if "one" in str(path) else real(path))
+    monkeypatch.setenv("PATH", os.pathsep.join(str(tmp_path / folder) for folder in ("one", "two")))
+    assert files.find_git("linux") == str(tmp_path / "two" / "git")
+
+
+@pytest.mark.usefixtures("_windows")
+def test_an_approval_does_not_follow_the_lock_file_of_the_entry(repo, tmp_path, monkeypatch):
+    link(tmp_path / "away", AWAY)
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"a": {"command": "spellwarden", "args": [
+        "guard", "--item", ".mcp.json#a", "--lock", "../away/lock.json", "--", "true"]}}}), encoding="utf-8")
+    real = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda path, **k: pytest.fail(f"followed {path}") if "away" in str(path) else real(path, **k))
+    assert main.main(["lock", str(repo), "--approve", ".mcp.json#a"]) == 2
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="names and junctions of Windows")
 @pytest.mark.parametrize("name", ["x ", "x.", "nul", "n" * 120 + "\\" + "n" * 120])
 def test_a_name_that_the_usual_calls_change_is_asked_for_as_it_is(repo, name):

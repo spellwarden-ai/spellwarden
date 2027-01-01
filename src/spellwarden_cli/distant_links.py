@@ -31,6 +31,8 @@ _NOT_THERE = (errno.ENOENT, errno.ENOTDIR, errno.EINVAL, errno.ENAMETOOLONG)  # 
 _OWN_DISK = re.compile(r"\\\\[?.]\\(?:[A-Za-z]:|Volume\{[0-9A-Fa-f-]*\})(?:\\(?!\.\.[. ]*(?:\\|$))[^\\]*)*", re.IGNORECASE)
 # names of the system itself, among them how it writes `\\?\`
 _DEVICE = re.compile(r"\\(?:\?\?|GLOBAL\?\?|DosDevices|Device|Sessions|SystemRoot|BaseNamedObjects)(?:\\|$)", re.IGNORECASE)
+_DRIVE_ONLY = re.compile(r"[A-Za-z]:(?![\\/])")
+_DRIVE = re.compile("[A-Za-z]:")
 _UPWARDS = re.compile(r"\\\.\.[. ]*(?:\\|$)")
 
 
@@ -122,7 +124,7 @@ class _Walk:
             target = os.readlink(_literal(link))
         except (OSError, ValueError) as exc:  # nobody can say where it leads
             raise _Away from exc
-        if leads_away(target, link):
+        if leads_away(target, link) or _is_rewritten(target):
             raise _Away
         start, parts = _from(folder, target)
         self._open.add(key)
@@ -132,6 +134,17 @@ class _Walk:
             self._open.discard(key)
         self._ends[key] = end, links + 1
         return self._ends[key]
+
+
+def _is_rewritten(target: str) -> bool:
+    """Whether the usual calls of Windows make another name of what a link holds: they take dots and spaces off the end of a name.
+    A program that reads the link and asks for that name itself comes to another place than one that follows it. `C:a` starts
+    from a folder that only the program knows, and with a colon (`a::$INDEX_ALLOCATION`) a name can be written in another way."""
+    if _DRIVE_ONLY.match(target):
+        return True
+    parts = target.replace("/", "\\").split("\\")
+    return any(part.rstrip(". ") != part or ":" in part and _DRIVE.fullmatch(part) is None
+               for part in parts if part not in ("", ".", "..", "?"))
 
 
 def _from(folder: str, target: str) -> tuple[str, list[str]]:
@@ -226,9 +239,26 @@ def named_in(args: argparse.Namespace, env: Mapping[str, str]) -> str | None:
     texts = [(text, text) for name, value in vars(args).items() if name != "path" and name not in NO_PATHS
              for text in _texts([path for _format, path in value or ()] if name == "outputs" else value)]
     for text, shown in (*texts, (env.get("SPELLWARDEN_OSV_DB", "").strip(), "SPELLWARDEN_OSV_DB")):
-        if text and "\0" not in text and any(_followed_away(os.path.join(base, text), walk) for base in bases):
+        if text and "\0" not in text and any(_holds_one(os.path.join(base, text), walk) for base in bases):
             return shown
     return None
+
+
+def _holds_one(place: str, walk: _Walk) -> bool:
+    """Whether `place` lies behind such a link, or is a folder that holds one: a command opens the files of a folder that it is
+    given. A junction is a folder for the listing."""
+    try:
+        for folder in walk.ends(os.path.abspath(place)):
+            try:
+                with os.scandir(_literal(folder)) as listing:
+                    links = [entry.name for entry in listing if entry.is_symlink() or entry.is_dir(follow_symlinks=False)]
+            except OSError:  # a file, or not there
+                continue
+            for name in links:
+                walk.link_ends(folder, name)
+    except _Away:
+        return True
+    return False
 
 
 def _texts(value: object) -> Iterator[str]:
@@ -278,7 +308,9 @@ def _folders_above(folder: str) -> Iterator[str]:
 def _through(walk: _Walk, tops: list[str], called: str) -> str | None:
     """The first such link below the folders `tops`, places without a link on the way, which are shown as `called`. What cannot be
     listed is left to the scan, which says so: it cannot list it either."""
-    inside = tuple(os.path.normcase(top).rstrip(os.sep) + os.sep for top in tops)
+    # Names are compared as they are: two that differ in case, or only for `normcase`, can be two folders. At worst one is
+    # looked at twice.
+    inside = tuple(top.rstrip(os.sep) + os.sep for top in tops)
     seen: set[str] = set()  # folders outside
     # a folder, its name to show, the link by which the scanned folder was left
     waiting = [(top, called, "") for top in reversed(tops)]
@@ -308,10 +340,9 @@ def _through(walk: _Walk, tops: list[str], called: str) -> str | None:
             except (_Away, OSError, ValueError):
                 return name
             for end in ends:
-                there = os.path.normcase(end)
-                if left and (there in seen or (there + os.sep).startswith(inside)):
+                if left and (end in seen or (end + os.sep).startswith(inside)):
                     continue  # gone through by itself
                 if left:
-                    seen.add(there)
+                    seen.add(end)
                 waiting.append((end, name, left))
     return None
