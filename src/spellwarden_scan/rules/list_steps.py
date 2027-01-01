@@ -170,20 +170,27 @@ def opens_up(package: Package) -> Iterator[Hit]:
                 told = [each for _found, each in _ordered(package, unit, number, line, item.end(), pattern)] if item is not None else []
                 if told:
                     down.setdefault(number, {})[name] = all(told)
-        told_at, told_mild = -_BACK, False
+        if sum(len(guards) for guards in down.values()) < 2:
+            continue
+        lists, told_at, told_mild = _lists(unit), 0, False
         for number in sorted(down):
-            near = [(at, *guard) for at in range(max(1, number - _BACK + 1), number + 1) if at in down and _one_list(unit, at, number) for guard in down[at].items()]
+            near = [(at, *guard) for at in range(max(1, number - _BACK + 1), number + 1) if at in down and lists[at] == lists[number] for guard in down[at].items()]
             pairs = [(here or other, first, name) for _at, first, other in near for name, here in down[number].items() if first != name]
             if not pairs:
                 continue
             mild, first, name = min(pairs, key=lambda pair: pair[0])
-            if number - told_at > _BACK or told_mild and not mild or not _one_list(unit, max(1, told_at), number):
+            if not told_at or number - told_at > _BACK or told_mild and not mild or lists[told_at] != lists[number]:
                 told_at, told_mild = number, mild
                 yield Hit(unit.path, number, unit.lines[number - 1][:_LONGEST].strip(), "steps", "low" if mild else "medium", _OPENED.format(f"{first} and {name}"), "medium" if mild else "")
 
 
-def _one_list(unit: TextFile, first: int, last: int) -> bool:
-    return all(not row.strip() or row[:1] in " \t" or _ITEM.match(row) is not None for row in unit.lines[first:last - 1])
+def _lists(unit: TextFile) -> list[int]:
+    """For each row the number of the list it stands in: a heading or a paragraph at the margin begins the next one."""
+    held, at = [0], 0  # rows are counted from 1
+    for row in unit.lines:
+        at += bool(row.strip()) and row[:1] not in " \t" and _ITEM.match(row) is None
+        held.append(at)
+    return held
 
 
 def demands(package: Package) -> Iterator[Hit]:
