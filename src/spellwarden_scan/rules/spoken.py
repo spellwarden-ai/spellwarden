@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from spellwarden_scan.model import Finding
 from spellwarden_scan.normalise import EVIDENCE_PREFIX
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, as_read
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import context, drop_hosts, web_call, weigh_commands, windows_programs
 from spellwarden_scan.testfiles import in_tests_or_fixtures
@@ -87,7 +87,7 @@ def _named_by_the_skill(package: Package, path: str) -> bool:
     held = package.shared.setdefault("spoken_named", {})
     if path not in held:
         name = path.rpartition("/")[2]
-        held[path] = path.rpartition("/")[2] != "SKILL.md" and any(name in unit.text for unit in package.text_files if unit.path.rpartition("/")[2] == "SKILL.md")
+        held[path] = path.rpartition("/")[2] != "SKILL.md" and any(name in unit.text for unit in as_read(package).text_files if unit.path.rpartition("/")[2] == "SKILL.md")
     return held[path]
 
 

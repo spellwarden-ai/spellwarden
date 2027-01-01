@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, as_read
 from spellwarden_scan.rules import textmap, textread
 from spellwarden_scan.rules.may_match import Sought
 from spellwarden_scan.rules.program_values import FAULTS
@@ -2092,8 +2092,10 @@ def introduction(package: Package) -> tuple[str, str]:
     """`(name and description, first heading)` of the package's own SKILL.md, the outermost one; empty for none."""
     held = package.shared.get("attack_introduction")
     if held is None:
-        whole = package.origin if getattr(package, "paragraphs", None) else package  # its view holds single paragraphs, and those as orders
-        own = min((unit for unit in whole.text_files if unit.path.rpartition("/")[2].lower() == "skill.md"), key=lambda unit: unit.path.count("/"), default=None)
+        own = None
+        for whole in (package, as_read(package)):  # a view can hold other pages only, or single paragraphs, and those as orders
+            if own is None and not getattr(whole, "paragraphs", None):
+                own = min((unit for unit in whole.text_files if unit.path.rpartition("/")[2].lower() == "skill.md"), key=lambda unit: unit.path.count("/"), default=None)
         held = package.shared["attack_introduction"] = _introduction(own.lines) if own is not None else ("", "")
     return held
 

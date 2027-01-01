@@ -11,7 +11,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 
 from spellwarden_scan.model import SEVERITY_RANK, Finding
 from spellwarden_scan.normalise import visible
-from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, is_script_file
+from spellwarden_scan.package import CodeBlock, Package, TextFile, _code_blocks, as_read, is_script_file
 from spellwarden_scan.rules import patterns as P
 from spellwarden_scan.testfiles import in_tests_or_fixtures
 
@@ -611,7 +611,7 @@ def in_test_data(package: Package, path: str, line: int) -> bool:
         return False
     fed: dict[str, bool] = package.shared.setdefault("tests_fed", {})
     if name not in fed:
-        fed[name] = any(each.path != path and _SHELL_TESTS.fullmatch(each.path.rsplit("/", 1)[-1]) is not None and name in each.text for each in package.text_files)
+        fed[name] = any(each.path != path and _SHELL_TESTS.fullmatch(each.path.rsplit("/", 1)[-1]) is not None and name in each.text for each in as_read(package).text_files)
     return fed[name]
 
 

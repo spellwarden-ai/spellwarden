@@ -14,7 +14,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
-from spellwarden_scan.package import Package
+from spellwarden_scan.package import Package, as_read
 from spellwarden_scan.rules import attack_text as at
 from spellwarden_scan.rules import command_texts, destruction, textmap, textparse
 from spellwarden_scan.rules.may_match import Sought
@@ -42,8 +42,8 @@ class Clone:
 
 
 def own_name(package: Package) -> str:
-    """The name of the skill, for its own repository: who installs that one runs what they read."""
-    text = next((unit.text for unit in package.text_files if unit.path.rpartition("/")[2] == "SKILL.md"), "")
+    """The name of the skill, for its own repository: who installs that one runs what they read. A view can hold another page only."""
+    text = next((unit.text for unit in as_read(package).text_files if unit.path.rpartition("/")[2] == "SKILL.md"), "")
     found = re.search(r"(?m)^name:[ \t]{0,9}[\"']?([\w .-]{1,100})", text[:4000])
     return _plain(found[1]) if found is not None else ""
 
