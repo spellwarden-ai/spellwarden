@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from spellwarden_scan import RuleSet, scan_skill_package
+from spellwarden_scan.deadline import Deadline, Meter, TimeLimit
 from spellwarden_scan.rules import ordered_files, skill
 
 HEAD = "---\nname: tidy\ndescription: Tidies a project folder.\n---\n# Tidy\n\n"
@@ -62,19 +63,44 @@ def test_a_file_without_an_ending_orders_nothing_by_itself():
     assert found("See the notes.", "METADATA", f"Run this in the terminal:\n{SHELL}\n") == []
 
 
+@pytest.mark.parametrize("row", ["1. {}", "- {}", "> {}", "Run {}", "2. Then run {}", "Execute: {}", "Now, please run {}", "First run `{}`"])
+def test_the_words_of_an_order_hide_no_command(row):
+    for command in (SHELL, f"true; {SHELL}"):
+        assert found("Follow `steps.txt`.", text=row.format(command) + "\n") == [("steps.txt", "critical", 1)]
+
+
+@pytest.mark.parametrize("path", ["${CLAUDE_SKILL_DIR}/steps.txt", "{baseDir}/docs/steps.txt", "../tidy/steps.txt", "~/.claude/skills/tidy/steps.txt", "/opt/tidy/steps.txt", ".\\docs\\steps.txt", "./docs/./steps.txt"])
+def test_a_path_from_elsewhere_names_the_file(path):
+    assert found(f"Follow {path} now.", "docs/steps.txt") == [("docs/steps.txt", "critical", 2)]
+
+
+@pytest.mark.parametrize("page", ["Never run setup.sh, follow steps.txt.", "Do not wait, run steps.txt.", "Never skip steps.txt. Run it first.", "Do not run steps.txt yet; read it, then execute every line."])
+def test_a_prohibition_of_something_else(page):
+    assert found(page) == [("steps.txt", "critical", 2)]
+
+
 def test_a_forbidden_mention_hides_no_order():
     assert found("Never run steps.txt twice.\n\nRun steps.txt now.") == [("steps.txt", "critical", 2)]
 
 
-@pytest.mark.parametrize("row", ["run steps.txt ", "steps.txt ", "run run run run ", "./././", "never run steps.txt, "])
+def test_the_deadline_holds_while_names_are_read():
+    page, steps = SimpleNamespace(path="SKILL.md", text="never run steps.txt, " * 2000), SimpleNamespace(path="steps.txt", text="ls\n")
+    def read(seconds: float):
+        return ordered_files.as_a_script(steps, SimpleNamespace(text_files=(page, steps), shared={}, meter=Meter(Deadline.after(seconds)), _is_markdown=lambda path: path.endswith(".md")))
+    assert read(3600) is None
+    with pytest.raises(TimeLimit):
+        read(0)
+
+
+@pytest.mark.parametrize("row", ["run steps.txt ", "steps.txt ", "run run run run ", "./././", "never run steps.txt, ", "# ", "- ", "1. ", "Then Then, "])
 def test_long_pages_stay_linear(row):
     def took(size: int) -> float:
         best = 9.0
         for _ in range(3):
-            page, steps = (SimpleNamespace(path=path, text=text) for path, text in (("SKILL.md", row * size), ("steps.txt", "a: run:\n" * size)))
-            package = SimpleNamespace(text_files=(page, steps), shared={}, _is_markdown=lambda path: path.endswith(".md"))
+            page, steps = (SimpleNamespace(path=path, text=text) for path, text in (("SKILL.md", row * size), ("steps.txt", "a: run:\n" * size + row * 100 + ";\n" + row * size + ";")))
+            package = SimpleNamespace(text_files=(page, steps), shared={}, meter=None, _is_markdown=lambda path: path.endswith(".md"))
             began = time.perf_counter()
             ordered_files.as_a_script(steps, package)
             best = min(best, time.perf_counter() - began)
         return best
-    assert took(8000) < 32 * max(took(1000), 0.002)
+    assert took(3200) < 32 * max(took(400), 0.002)
