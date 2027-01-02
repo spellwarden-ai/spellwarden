@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 (2027-01-02)
+
+The command that starts an MCP server is judged like a hook, with four new rules for it, harmful acts that are split over the steps of a list are found, and a text file that the agent is told to run is read as a script. Repositories and skills can have new findings, so the minor version moves. Rules version 2027.01.03.
 
 ### Before you upgrade
 
@@ -27,6 +29,11 @@
 ### Fixed
 
 - SW-SKL-008 no longer takes `--network=host` for the lookup program `host`, nor a default such as `${DIR:-.}` for a piece of a value.
+
+### Rule benchmark
+
+Rule benchmark: no rate got worse than in 2.3.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 2.3.0 (2027-01-02)
 
