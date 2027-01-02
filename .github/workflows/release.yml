@@ -33,11 +33,12 @@ jobs:
           echo "VERSION=${version}" >> "$GITHUB_ENV"
       - name: Every rule that needs a measurement of its own has one, at the severity it is registered at
         run: uv run --locked python benchmarks/rule_benchmark.py check-measured --release
-      - run: make check
+      - run: uv run --locked ruff check src tests benchmarks
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "24"
       - run: make check-node
+      - run: uv build
       - id: hashes
         name: Record the hashes of the files every later job uses
         run: |
@@ -55,6 +56,29 @@ jobs:
           path: |
             dist/spellwarden-*.whl
             dist/spellwarden-*.tar.gz
+
+  # The whole suite on the tagged commit, in the four parts of check.yml, beside the jobs that try the built wheel (2.4.0): in one piece after
+  # one another it held every other job back for one to two hours. Each job that publishes needs it, so nothing goes out before all parts passed.
+  tests:
+    name: tests (${{ matrix.part }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - name: The tests of this part
+        env:
+          SPELLWARDEN_TEST_SHARD: ${{ matrix.part }}/4
+        run: uv run --locked pytest -q --durations=15
 
   rule-pages:
     # P6-15 spec 6.12 E-9: every baseline rule's page answers 200 with its rule id before anything is published, so the rule links
@@ -524,7 +548,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    needs: [build, e2e, e2e-no-python, e2e-permissions, e2e-telemetry, e2e-connected, rule-benchmark, gateway-exports, rule-pages]
+    needs: [build, tests, e2e, e2e-no-python, e2e-permissions, e2e-telemetry, e2e-connected, rule-benchmark, gateway-exports, rule-pages]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -552,7 +576,7 @@ jobs:
           attestations: true
 
   image:
-    needs: [build, e2e, e2e-no-python, e2e-permissions, e2e-telemetry, e2e-connected, rule-benchmark, gateway-exports, rule-pages]
+    needs: [build, tests, e2e, e2e-no-python, e2e-permissions, e2e-telemetry, e2e-connected, rule-benchmark, gateway-exports, rule-pages]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -639,7 +663,7 @@ jobs:
           printf '### Image\n\n`%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
   github-release:
-    needs: [build, publish, image, rule-benchmark]
+    needs: [build, tests, publish, image, rule-benchmark]
     runs-on: ubuntu-latest
     permissions:
       contents: write
