@@ -19,6 +19,7 @@
 - **SW-SKL-009 reports a package whose maker is written like a well-known one** in a skill, at high: `npx @modelcontextprotocl/server-github`.
 - **SW-SKL-008, SW-SKL-049 and SW-SKL-005 read one act that is split over the steps of a list**, at medium: credentials read in one step and sent to an address in a later one, something fetched and then run or followed, and a rule with an address that is kept in the agent's memory.
 - **SW-SKL-052 reports a list that takes two guards down**, such as the audit log and approvals, and **SW-SKL-053 a demand for passwords or keys beside a threat or a deadline**, both at medium.
+- **A text file that the agent is told to run is read as a script** by every rule that reads commands: `steps.txt`, `setup.html` or a file without an ending, when a page orders to run or follow it, or when a text file says `Run this in the terminal:` itself. Until now its commands were read only when a program started the file.
 - **SW-SKL-007 reads the program of a shell that is written on the line**: `bash -c 'eval "$(curl ...)"'` is reported as `eval "$(curl ...)"` always was.
 
 ### Fixed
