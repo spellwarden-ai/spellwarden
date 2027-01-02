@@ -53,6 +53,28 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
+                  "uri": ".mcp.json"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "MCP server starts with a package or a file from another place: mirror: command: package source set to npm.example.org"
+          },
+          "partialFingerprints": {
+            "spellwarden/v1": "570352de4c976dcaf697981d3648d3b34804e7c73d25e8583c9e1b79e5f13157"
+          },
+          "ruleId": "SW-CFG-020"
+        },
+        {
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
                   "uri": "skills/report/scripts/send.sh"
                 },
                 "region": {

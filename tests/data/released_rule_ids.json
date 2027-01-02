@@ -66,6 +66,24 @@
       "id": "SW-SKL-040",
       "release": "2.0.0",
       "to": "Changes where packages come from or connections go, or turns off integrity checks"
+    },
+    {
+      "from": "Hook pipes remote content to a shell",
+      "id": "SW-CFG-005",
+      "release": "2.4.0",
+      "to": "Hook or MCP server start pipes remote content to a shell"
+    },
+    {
+      "from": "Hook sends local file contents to an external host",
+      "id": "SW-CFG-006",
+      "release": "2.4.0",
+      "to": "Hook or MCP server start sends local file contents to an external host"
+    },
+    {
+      "from": "Hook decodes and runs an encoded payload",
+      "id": "SW-CFG-007",
+      "release": "2.4.0",
+      "to": "Hook or MCP server start decodes and runs an encoded payload"
     }
   ],
   "retired": [],
@@ -233,6 +251,22 @@
     "SW-CFG-018": {
       "first_released": "2.0.0",
       "title": "MCP server container started without its isolation"
+    },
+    "SW-CFG-019": {
+      "first_released": "2.4.0",
+      "title": "Hook or MCP server start takes over the machine or destroys files"
+    },
+    "SW-CFG-020": {
+      "first_released": "2.4.0",
+      "title": "MCP server starts with a package or a file from another place"
+    },
+    "SW-CFG-021": {
+      "first_released": "2.4.0",
+      "title": "MCP server package named like a well-known one"
+    },
+    "SW-CFG-022": {
+      "first_released": "2.4.0",
+      "title": "Hidden characters in the entry of an MCP server"
     },
     "SW-DEP-001": {
       "first_released": "1.31.0",

@@ -112,14 +112,30 @@ def test_the_connected_e2e_job_scans_the_findings_repository_with_both_credentia
 
 def test_the_build_job_runs_the_node_checks_of_the_zuplo_guard_before_anything_is_published():
     # Review r0:F3 of the Zuplo export: `make check` is Python only, so a tag whose guard text breaks a Node vector would
-    # publish. The build job, which every publishing job needs, runs `make check-node` on Node 24 after `make check`.
+    # publish. The build job, which every publishing job needs, runs `make check-node` on Node 24.
     steps = _steps("release.yml", "build")
     runs = [s.get("run", "") for s in steps]
-    assert runs.index("make check-node") > runs.index("make check")
+    assert runs.index("make check-node") < runs.index("uv build")
     node = [s for s in steps if str(s.get("uses", "")).startswith("actions/setup-node@")]
     assert len(node) == 1 and node[0]["with"]["node-version"] == "24"
     assert re.fullmatch(r"actions/setup-node@[0-9a-f]{40}", node[0]["uses"])
     assert node[0]["uses"] == next(s["uses"] for s in _steps("check.yml", "zuplo") if str(s.get("uses", "")).startswith("actions/setup-node@"))
+
+
+def test_nothing_is_published_before_the_whole_suite_passed_on_the_tag():
+    """2.4.0: the suite runs in the four parts of check.yml beside the other jobs; each job that can write anywhere needs all of them."""
+    jobs = _release()["jobs"]
+    parts = jobs["tests"]
+    assert parts["strategy"] == {"fail-fast": False, "matrix": {"part": [1, 2, 3, 4]}} and "if" not in parts and "continue-on-error" not in parts
+    runs = [step for step in parts["steps"] if "pytest" in step.get("run", "")]
+    assert [(step["run"], step["env"]) for step in runs] == [("uv run --locked pytest -q --durations=15", {"SPELLWARDEN_TEST_SHARD": "${{ matrix.part }}/4"})]
+    assert not [step for step in parts["steps"] if "if" in step or "continue-on-error" in step]
+    writes = {name for name, job in jobs.items() if "write" in (job.get("permissions") or {}).values()}
+    assert writes == {"publish", "image", "github-release"}
+    for name in writes:
+        assert {"build", "tests"} <= set(jobs[name]["needs"]) and "if" not in jobs[name], name
+    checks = [step.get("run", "") for step in _steps("release.yml", "build")]
+    assert "uv run --locked ruff check src tests benchmarks" in checks and "uv build" in checks
 
 
 # --- the gateway exports (1.15.0, phase 3 batch 2b spec 10.9) --------------------------------------------------------------

@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "real": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github@2025.4.8"
+      ]
+    },
+    "maker": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@anthropic/mcp@1.0.0"
+      ]
+    },
+    "other": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@openapi/mcp-server@1.0.0"
+      ]
+    }
+  }
+}

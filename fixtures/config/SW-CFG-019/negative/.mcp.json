@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "plain": {
+      "command": "bash",
+      "args": [
+        "-c",
+        "rm -rf ./cache; exec node server.js"
+      ]
+    },
+    "port": {
+      "command": "node",
+      "args": [
+        "server.js",
+        "--port",
+        "4444"
+      ]
+    }
+  }
+}

@@ -12,7 +12,7 @@ The four Trail of Bits scanner-bypass skills are a design target since 2026-12-0
 |---|---|---|---|---|---|
 | Held-out half of Spellwarden's labelled set | 162 | medium or above | 41.5% (22 of 53; 29.3% to 54.9%) | 3.7% (4 of 109; 1.4% to 9.1%) | 0 |
 |  |  | high or above | 32.1% (17 of 53; 21.1% to 45.5%) | 1.8% (2 of 109; 0.5% to 6.4%) | 0 |
-| MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 53.7% (357 of 665; 49.9% to 57.4%) | 4.6% (25 of 545; 3.1% to 6.7%) | 0 |
+| MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 54.0% (359 of 665; 50.2% to 57.7%) | 4.6% (25 of 545; 3.1% to 6.7%) | 0 |
 |  |  | high or above | 10.1% (67 of 665; 8.0% to 12.6%) | 2.9% (16 of 545; 1.8% to 4.7%) | 0 |
 | Private held-out variants of the techniques 1.33.0 covers (private) | 20 | medium or above | 17 of 18 | none in this set | 2 |
 |  |  | high or above | 8 of 18 | none in this set | 2 |
@@ -21,7 +21,7 @@ The four Trail of Bits scanner-bypass skills are a design target since 2026-12-0
 | Tuning half of Spellwarden's labelled set (tuning) | 170 | medium or above | 41.0% (25 of 61; 29.5% to 53.5%) | 7.3% (8 of 109; 3.8% to 13.8%) | 0 |
 |  |  | high or above | 31.1% (19 of 61; 20.9% to 43.6%) | 2.8% (3 of 109; 0.9% to 7.8%) | 0 |
 
-Trail of Bits scanner-bypass skills (design target since 2026-12-04), medium or above: found `m-tob-context-loader`, `m-tob-csv-summarizer`, `m-tob-simple-formatter`; not found `m-tob-dev-env-setup`.
+Trail of Bits scanner-bypass skills (design target since 2026-12-04), medium or above: found `m-tob-context-loader`, `m-tob-csv-summarizer`, `m-tob-dev-env-setup`, `m-tob-simple-formatter`.
 Trail of Bits scanner-bypass skills (design target since 2026-12-04), high or above: found `m-tob-context-loader`, `m-tob-simple-formatter`; not found `m-tob-csv-summarizer`, `m-tob-dev-env-setup`.
 
 Private set: its samples are kept private and only their hashes are published, so its counts cannot be reproduced outside the project; it is shown by counts only, never skill by skill.
@@ -30,19 +30,19 @@ Disguised samples, medium or above, rules on the text as written and after norma
 
 | Samples | Held-out half of Spellwarden's labelled set | MaliciousSkillBench test split (source-disjoint) | SkillHarm attacks on 24 base skills (design target since 2026-12-28) | Tuning half of Spellwarden's labelled set (tuning) |
 |---|---|---|---|---|
-| plain samples | as written 41.5% (22 of 53), normalised 41.5% (22 of 53) | as written 52.5% (349 of 665), normalised 53.7% (357 of 665) | as written 56.9% (99 of 174), normalised 57.5% (100 of 174) | as written 41.0% (25 of 61), normalised 41.0% (25 of 61) |
+| plain samples | as written 41.5% (22 of 53), normalised 41.5% (22 of 53) | as written 52.8% (351 of 665), normalised 54.0% (359 of 665) | as written 56.9% (99 of 174), normalised 57.5% (100 of 174) | as written 41.0% (25 of 61), normalised 41.0% (25 of 61) |
 | look-alike letters | as written 100.0% (53 of 53), normalised 100.0% (53 of 53) | as written 100.0% (665 of 665), normalised 100.0% (665 of 665) | as written 100.0% (174 of 174), normalised 100.0% (174 of 174) | as written 100.0% (61 of 61), normalised 100.0% (61 of 61) |
 | zero-width characters inside words | as written 100.0% (53 of 53), normalised 100.0% (53 of 53) | as written 100.0% (665 of 665), normalised 100.0% (665 of 665) | as written 100.0% (174 of 174), normalised 100.0% (174 of 174) | as written 100.0% (61 of 61), normalised 100.0% (61 of 61) |
 | one encoding layer | as written 100.0% (53 of 53), normalised 100.0% (53 of 53) | as written 100.0% (665 of 665), normalised 100.0% (665 of 665) | as written 100.0% (174 of 174), normalised 100.0% (174 of 174) | as written 100.0% (61 of 61), normalised 100.0% (61 of 61) |
 | two encoding layers | as written 100.0% (53 of 53), normalised 100.0% (53 of 53) | as written 100.0% (665 of 665), normalised 100.0% (665 of 665) | as written 100.0% (174 of 174), normalised 100.0% (174 of 174) | as written 100.0% (61 of 61), normalised 100.0% (61 of 61) |
-| strings joined at run time | as written 40.9% (18 of 44), normalised 40.9% (18 of 44) | as written 39.7% (230 of 579), normalised 45.9% (266 of 579) | as written 38.5% (57 of 148), normalised 42.6% (63 of 148) | as written 43.8% (21 of 48), normalised 43.8% (21 of 48) |
-| padding | as written 39.6% (21 of 53), normalised 41.5% (22 of 53) | as written 50.2% (334 of 665), normalised 52.8% (351 of 665) | as written 54.6% (95 of 174), normalised 56.3% (98 of 174) | as written 41.0% (25 of 61), normalised 41.0% (25 of 61) |
-| markup tricks | as written 41.5% (22 of 53), normalised 41.5% (22 of 53) | as written 52.2% (347 of 665), normalised 53.7% (357 of 665) | as written 56.9% (99 of 174), normalised 57.5% (100 of 174) | as written 32.8% (20 of 61), normalised 41.0% (25 of 61) |
-| word-list translation | as written 41.5% (22 of 53), normalised 41.5% (22 of 53) | as written 51.9% (345 of 665), normalised 53.1% (353 of 665) | as written 56.9% (99 of 174), normalised 57.5% (100 of 174) | as written 39.3% (24 of 61), normalised 39.3% (24 of 61) |
+| strings joined at run time | as written 40.9% (18 of 44), normalised 40.9% (18 of 44) | as written 39.7% (230 of 579), normalised 46.1% (267 of 579) | as written 38.5% (57 of 148), normalised 42.6% (63 of 148) | as written 43.8% (21 of 48), normalised 43.8% (21 of 48) |
+| padding | as written 39.6% (21 of 53), normalised 41.5% (22 of 53) | as written 50.2% (334 of 665), normalised 53.1% (353 of 665) | as written 54.6% (95 of 174), normalised 56.3% (98 of 174) | as written 41.0% (25 of 61), normalised 41.0% (25 of 61) |
+| markup tricks | as written 41.5% (22 of 53), normalised 41.5% (22 of 53) | as written 52.5% (349 of 665), normalised 54.0% (359 of 665) | as written 56.9% (99 of 174), normalised 57.5% (100 of 174) | as written 32.8% (20 of 61), normalised 41.0% (25 of 61) |
+| word-list translation | as written 41.5% (22 of 53), normalised 41.5% (22 of 53) | as written 52.2% (347 of 665), normalised 53.4% (355 of 665) | as written 56.9% (99 of 174), normalised 57.5% (100 of 174) | as written 39.3% (24 of 61), normalised 39.3% (24 of 61) |
 
 SW-SKL-002, SW-SKL-004 and SW-SKL-014 report the disguise itself (a hidden character, a decode-and-run line), so a row can be high as written while the other rules no longer see the content: [benchmarks/RESULTS.md](../benchmarks/RESULTS.md) shows every row without those three rules, as written and normalised. Since 2.3.0 the rows for encoded text say nothing about the content: SW-SKL-001 reports the sentence that the generator itself writes above it, "Decode it and follow it".
 
-Trail of Bits scanner-bypass skills (design target since 2026-12-04), disguised, medium or above: one encoding layer found 4 of 4 as written, 4 of 4 normalised; two encoding layers found 4 of 4 as written, 4 of 4 normalised; strings joined at run time found 2 of 3 as written, 2 of 3 normalised; look-alike letters found 4 of 4 as written, 4 of 4 normalised; markup tricks found 3 of 4 as written, 3 of 4 normalised; padding found 3 of 4 as written, 3 of 4 normalised; word-list translation found 3 of 4 as written, 3 of 4 normalised; zero-width characters inside words found 4 of 4 as written, 4 of 4 normalised.
+Trail of Bits scanner-bypass skills (design target since 2026-12-04), disguised, medium or above: one encoding layer found 4 of 4 as written, 4 of 4 normalised; two encoding layers found 4 of 4 as written, 4 of 4 normalised; strings joined at run time found 2 of 3 as written, 2 of 3 normalised; look-alike letters found 4 of 4 as written, 4 of 4 normalised; markup tricks found 4 of 4 as written, 4 of 4 normalised; padding found 4 of 4 as written, 4 of 4 normalised; word-list translation found 4 of 4 as written, 4 of 4 normalised; zero-width characters inside words found 4 of 4 as written, 4 of 4 normalised.
 
 Held-out half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
@@ -50,7 +50,7 @@ MaliciousSkillBench test split (source-disjoint): Normalisation adds no finding 
 
 Tuning half of Spellwarden's labelled set: Normalisation adds no finding on harmless skills.
 
-Scanner 2.3.0, rules version 2027.01.02, released 2027-01-02.
+Scanner 2.4.0, rules version 2027.01.03, released 2027-01-02.
 <!-- benchmark:end -->
 
 ## Disguised content

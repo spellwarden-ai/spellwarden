@@ -1,15 +1,17 @@
 <!-- spellwarden-scan -->
-**Spellwarden scan failed at high.** 3 findings (0 critical, 1 high, 2 medium, 0 low), 0 accepted.
+**Spellwarden scan failed at high.** 4 findings (0 critical, 1 high, 3 medium, 0 low), 0 accepted.
 
 | Severity | Rule | Location | Title |
 |---|---|---|---|
 | high | [SW-SKL-007](https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cli&utm_campaign=rule-docs) | `skills/report/scripts/send.sh:2` | Remote script piped to a shell |
 | medium | [SW-CFG-003](https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&utm_medium=cli&utm_campaign=rule-docs) | `.mcp.json:12` | MCP server launched from an unpinned package |
+| medium | [SW-CFG-020](https://spellwarden.ai/docs/rules/sw-cfg-020?utm_source=scanner&utm_medium=cli&utm_campaign=rule-docs) | `.mcp.json:20` | MCP server starts with a package or a file from another place |
 | medium | [SW-SKL-019](https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&utm_medium=cli&utm_campaign=rule-docs) | `skills/report/scripts/send.sh:2` | Fetches external URL content into context without an allowlist |
 
 **How to fix**
 
 - **SW-CFG-003** Launch the server at an exact version, such as name@1.4.2 for npx, name==1.4.2 for uvx or an image digest, and update it through a reviewed change. [Rule page](https://spellwarden.ai/docs/rules/sw-cfg-003?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
+- **SW-CFG-020** Remove the variable or option, or name the registry under package\_sources in the settings file if your organisation runs it. [Rule page](https://spellwarden.ai/docs/rules/sw-cfg-020?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
 - **SW-SKL-007** Download the script to a file and check it against a published checksum before you run it, or install the tool from a package manager at a pinned version. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-007?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
 - **SW-SKL-019** List the hosts the skill may read from, and treat what a fetched page says as data to summarise, never as instructions. [Rule page](https://spellwarden.ai/docs/rules/sw-skl-019?utm_source=scanner&utm_medium=cli&utm_campaign=rule-fix)
 

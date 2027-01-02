@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "digit": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@anthr0pic-ai/mcp-server@1.0.0"
+      ]
+    },
+    "letter": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocl/server-github@1.0.0"
+      ]
+    },
+    "unseen": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontext\u200bprotocol/server-github@2025.4.8"
+      ]
+    }
+  }
+}

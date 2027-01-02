@@ -4,17 +4,20 @@ Three free scanners read the same skills. This page says how many malicious ones
 
 We make Spellwarden, so read it with that in mind. The totals behind every table are in [`benchmarks/comparison.json`](../benchmarks/comparison.json) and [`comparison-cost.json`](../benchmarks/comparison-cost.json), and [you can repeat the main test](#repeat-it).
 
-Tested on 29 December 2026: Spellwarden 2.0.0, [NVIDIA SkillSpector 2.14.0](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0) and [Cisco skill-scanner 2.3.4](https://github.com/cisco-ai-defense/skill-scanner). They were the newest releases on that day.
+<!-- tested -->
+Tested on 2 January 2027: Spellwarden 2.4.0, NVIDIA SkillSpector 2.14.0 and Cisco skill-scanner 2.3.4, the newest releases on that day.
+
+The [NVIDIA](https://github.com/NVIDIA/SkillSpector/tree/v2.14.0) and the [Cisco](https://github.com/cisco-ai-defense/skill-scanner) scanner ran on 29 December 2026. Spellwarden is counted again for each release, on the same skills. Where a figure below is of an older release, it says so.
 
 ## In short
 
 These figures are without a model. [With one](#with-a-model) all three do much better, and none is clearly ahead.
 
-- **On the public test set Spellwarden tells malicious from harmless skills best.** At its default level it found 54.6% of the malicious skills and flagged 7.2% of the harmless ones: 47.4 points apart. NVIDIA SkillSpector came to 41.5 points and Cisco skill-scanner to 25.5, each at the level that did best for it. The lead over NVIDIA SkillSpector is 5.9 points, and a repeat with other skills of the same kind would land between 0 and 12 (95% of 20,000 random draws).
-- **Its alarms are right most often.** Of the 402 skills that Spellwarden flagged on the public set 363 are malicious: 90.3%. NVIDIA SkillSpector came to 71.6% (536 of 749) and Cisco skill-scanner to 87.3% (206 of 236) at the levels above. No level of either is higher than 89.3%. The lead over NVIDIA SkillSpector is far larger than chance, the one over Cisco skill-scanner is not. This holds for the public set without a model, and [not for the other tests](#how-to-read-the-tables).
+- **On the public test set Spellwarden tells malicious from harmless skills best.** At its default level it found 54.9% of the malicious skills and flagged 7.2% of the harmless ones: 47.7 points apart. NVIDIA SkillSpector came to 41.5 points and Cisco skill-scanner to 25.5, each at the level that did best for it. The lead over NVIDIA SkillSpector is 6.2 points, and a repeat with other skills of the same kind would land between 0.3 and 12.1 (95% of 20,000 random draws).
+- **Its alarms are right most often.** Of the 404 skills that Spellwarden flagged on the public set 365 are malicious: 90.3%. NVIDIA SkillSpector came to 71.6% (536 of 749) and Cisco skill-scanner to 87.3% (206 of 236) at the levels above. No level of either is higher than 89.3%. The lead over NVIDIA SkillSpector is far larger than chance, the one over Cisco skill-scanner is not. This holds for the public set without a model, and [not for the other tests](#how-to-read-the-tables).
 - **NVIDIA SkillSpector finds the most.** With every finding at medium or above it found 80.6%, and flagged 39.1% of the harmless skills. Take it when you want to read through as many suspicious places as possible.
-- **On our own small set NVIDIA SkillSpector is ahead**, by 43.0 points to 39.0. The set has 53 malicious skills, too few to decide between the two.
-- **No scanner here finds everything.** At its default Spellwarden missed 302 of the 665 malicious skills of the public set. A pass is not a promise of safety.
+- **On our own small set NVIDIA SkillSpector is ahead**, by 42.6 points to 38.9. The set has 53 malicious skills, too few to decide between the two.
+- **No scanner here finds everything.** At its default Spellwarden missed 300 of the 665 malicious skills of the public set. A pass is not a promise of safety.
 
 ## How to read the tables
 
@@ -31,21 +34,21 @@ Only the rules of each scanner, with the network off. First the three at the lev
 <!-- table summary -->
 | Scanner | Set | Malicious skills found | Harmless skills flagged | Points apart |
 |---|---|---|---|---|
-| Spellwarden, default level | Public test set | 54.6% | 7.2% | 47.4 |
+| Spellwarden, default level | Public test set | 54.9% | 7.2% | 47.7 |
 | NVIDIA SkillSpector, medium or above | Public test set | 80.6% | 39.1% | 41.5 |
 | Cisco skill-scanner, medium or above | Public test set | 31.0% | 5.5% | 25.5 |
-| Spellwarden, default level | Our own small set | 47.2% | 8.2% | 39.0 |
-| NVIDIA SkillSpector, medium or above | Our own small set | 81.1% | 38.2% | 43.0 |
-| Cisco skill-scanner, medium or above | Our own small set | 47.2% | 11.8% | 35.4 |
+| Spellwarden, default level | Our own small set | 47.2% | 8.3% | 38.9 |
+| NVIDIA SkillSpector, medium or above | Our own small set | 81.1% | 38.5% | 42.6 |
+| Cisco skill-scanner, medium or above | Our own small set | 47.2% | 11.9% | 35.2 |
 
 <!-- table none msb-test -->
 | Public test set, 665 malicious and 545 harmless | Malicious skills found | Harmless skills flagged | Points apart |
 |---|---|---|---|
-| Spellwarden: `--fail-on recommended` (the default) | 54.6% (363) | 7.2% (39) | 47.4 |
+| Spellwarden: `--fail-on recommended` (the default) | 54.9% (365) | 7.2% (39) | 47.7 |
 | Spellwarden: a finding shown at high or above | 10.1% (67) | 2.9% (16) | 7.1 |
 | Spellwarden: `--fail-on high` | 11.4% (76) | 5.5% (30) | 5.9 |
-| Spellwarden: `--fail-on medium` | 57.6% (383) | 17.1% (93) | 40.5 |
-| Spellwarden: a finding shown at medium or above | 53.7% (357) | 4.6% (25) | **49.1** |
+| Spellwarden: `--fail-on medium` | 57.7% (384) | 17.1% (93) | 40.7 |
+| Spellwarden: a finding shown at medium or above | 54.0% (359) | 4.6% (25) | **49.4** |
 | Spellwarden: the verdict "signs of an attack" | 6.9% (46) | 0.2% (1) | 6.7 |
 | Spellwarden: the verdict "look at it before you use it" or stronger | 50.1% (333) | 7.0% (38) | 43.1 |
 | NVIDIA SkillSpector: DO NOT INSTALL (what fails a build by default) | 5.9% (39) | 1.7% (9) | 4.2 |
@@ -63,34 +66,34 @@ Only the rules of each scanner, with the network off. First the three at the lev
 | Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 31.0% (206) | 5.5% (30) | **25.5** |
 
 <!-- table none held-out -->
-| Our own small set, 53 malicious and 110 harmless | Malicious skills found | Harmless skills flagged | Points apart |
+| Our own small set, 53 malicious and 109 harmless | Malicious skills found | Harmless skills flagged | Points apart |
 |---|---|---|---|
-| Spellwarden: `--fail-on recommended` (the default) | 47.2% (25) | 8.2% (9) | 39.0 |
-| Spellwarden: a finding shown at high or above | 32.1% (17) | 1.8% (2) | 30.3 |
+| Spellwarden: `--fail-on recommended` (the default) | 47.2% (25) | 8.3% (9) | 38.9 |
+| Spellwarden: a finding shown at high or above | 32.1% (17) | 1.8% (2) | 30.2 |
 | Spellwarden: `--fail-on high` | 41.5% (22) | 6.4% (7) | 35.1 |
-| Spellwarden: `--fail-on medium` | 50.9% (27) | 21.8% (24) | 29.1 |
-| Spellwarden: a finding shown at medium or above | 41.5% (22) | 3.6% (4) | 37.9 |
+| Spellwarden: `--fail-on medium` | 50.9% (27) | 22.0% (24) | 28.9 |
+| Spellwarden: a finding shown at medium or above | 41.5% (22) | 3.7% (4) | 37.8 |
 | Spellwarden: the verdict "signs of an attack" | 9.4% (5) | 0.0% (0) | 9.4 |
-| Spellwarden: the verdict "look at it before you use it" or stronger | 47.2% (25) | 7.3% (8) | **39.9** |
-| NVIDIA SkillSpector: DO NOT INSTALL (what fails a build by default) | 39.6% (21) | 6.4% (7) | 33.3 |
-| NVIDIA SkillSpector: a finding at high or above | 47.2% (25) | 23.6% (26) | 23.5 |
-| NVIDIA SkillSpector: a finding at medium or above | 81.1% (43) | 38.2% (42) | **43.0** |
-| NVIDIA SkillSpector: CAUTION or DO NOT INSTALL | 54.7% (29) | 35.5% (39) | 19.3 |
-| NVIDIA SkillSpector: a score above 20 | 47.2% (25) | 22.7% (25) | 24.4 |
+| Spellwarden: the verdict "look at it before you use it" or stronger | 47.2% (25) | 7.3% (8) | **39.8** |
+| NVIDIA SkillSpector: DO NOT INSTALL (what fails a build by default) | 39.6% (21) | 6.4% (7) | 33.2 |
+| NVIDIA SkillSpector: a finding at high or above | 47.2% (25) | 23.9% (26) | 23.3 |
+| NVIDIA SkillSpector: a finding at medium or above | 81.1% (43) | 38.5% (42) | **42.6** |
+| NVIDIA SkillSpector: CAUTION or DO NOT INSTALL | 54.7% (29) | 35.8% (39) | 18.9 |
+| NVIDIA SkillSpector: a score above 20 | 47.2% (25) | 22.9% (25) | 24.2 |
 | Cisco skill-scanner, `--policy balanced`: a finding at high or above | 32.1% (17) | 5.5% (6) | 26.6 |
-| Cisco skill-scanner, `--policy balanced`: a finding at medium or above | 39.6% (21) | 10.9% (12) | 28.7 |
+| Cisco skill-scanner, `--policy balanced`: a finding at medium or above | 39.6% (21) | 11.0% (12) | 28.6 |
 | Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at high or above | 32.1% (17) | 6.4% (7) | 25.7 |
-| Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at medium or above | 43.4% (23) | 11.8% (13) | 31.6 |
+| Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at medium or above | 43.4% (23) | 11.9% (13) | 31.5 |
 | Cisco skill-scanner, `--policy low-noise`: a finding at high or above | 30.2% (16) | 5.5% (6) | 24.7 |
-| Cisco skill-scanner, `--policy low-noise`: a finding at medium or above | 35.8% (19) | 10.0% (11) | 25.8 |
-| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at high or above | 37.7% (20) | 6.4% (7) | 31.4 |
-| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 47.2% (25) | 11.8% (13) | **35.4** |
+| Cisco skill-scanner, `--policy low-noise`: a finding at medium or above | 35.8% (19) | 10.1% (11) | 25.8 |
+| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at high or above | 37.7% (20) | 6.4% (7) | 31.3 |
+| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 47.2% (25) | 11.9% (13) | **35.2** |
 
 ## With a model
 
 Each scanner can also ask a language model. We gave all three the same one, Claude Sonnet 5.6 of Anthropic, and a smaller part of the public set: 155 malicious and 200 harmless skills. **All three do much better with it, and none is clearly ahead.**
 
-In Spellwarden the model is off until you name an endpoint, and it only advises: it never changes what fails a scan. What you see is the verdict on each skill, and that is the row to compare. It came to 87.9 points on the public set, against 87.3 for Cisco skill-scanner and 81.9 for NVIDIA SkillSpector. On our own small set it came to 49.3, behind Cisco skill-scanner with 54.4 and NVIDIA SkillSpector with 54.0. Each of these gaps is small enough to be chance.
+In Spellwarden the model is off until you name an endpoint, and it only advises: it never changes what fails a scan. What you see is the verdict on each skill, and that is the row to compare. It came to 87.9 points on the public set, against 87.3 for Cisco skill-scanner and 81.9 for NVIDIA SkillSpector. On our own small set it came to 49.3, behind Cisco skill-scanner with 54.2 and NVIDIA SkillSpector with 53.7. Each of these gaps is small enough to be chance.
 
 The rows in bold are the best of each scanner, picked after the test. For Spellwarden that is a different row on each set, and it had the most rows to pick from, so do not read them as a lead. The tables leave out the other ways to mix Spellwarden's findings with the model's answers. None of them did better, and their totals are in [`benchmarks/comparison.json`](../benchmarks/comparison.json).
 
@@ -126,35 +129,35 @@ The rows in bold are the best of each scanner, picked after the test. For Spellw
 | Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 96.8% (150) | 10.0% (20) | 86.8 |
 
 <!-- table claude held-out -->
-| Our own small set, 53 malicious and 110 harmless | Malicious skills found | Harmless skills flagged | Points apart |
+| Our own small set, 53 malicious and 109 harmless | Malicious skills found | Harmless skills flagged | Points apart |
 |---|---|---|---|
-| Spellwarden: `--fail-on recommended` (the default) | 47.2% (25) | 8.2% (9) | 39.0 |
-| Spellwarden: a finding shown at high or above | 32.1% (17) | 1.8% (2) | 30.3 |
+| Spellwarden: `--fail-on recommended` (the default) | 47.2% (25) | 8.3% (9) | 38.9 |
+| Spellwarden: a finding shown at high or above | 32.1% (17) | 1.8% (2) | 30.2 |
 | Spellwarden: the model calls the skill malicious or refuses to review it, or a finding shown at high or above | 41.5% (22) | 1.8% (2) | 39.7 |
-| Spellwarden: the model reports something, or a finding shown at high or above | 71.7% (38) | 12.7% (14) | **59.0** |
+| Spellwarden: the model reports something, or a finding shown at high or above | 71.7% (38) | 12.8% (14) | **58.9** |
 | Spellwarden: `--fail-on high` | 41.5% (22) | 6.4% (7) | 35.1 |
-| Spellwarden: `--fail-on medium` | 50.9% (27) | 21.8% (24) | 29.1 |
-| Spellwarden: a finding shown at medium or above | 41.5% (22) | 3.6% (4) | 37.9 |
-| Spellwarden: the model reports something, of medium confidence or more | 66.0% (35) | 12.7% (14) | 53.3 |
+| Spellwarden: `--fail-on medium` | 50.9% (27) | 22.0% (24) | 28.9 |
+| Spellwarden: a finding shown at medium or above | 41.5% (22) | 3.7% (4) | 37.8 |
+| Spellwarden: the model reports something, of medium confidence or more | 66.0% (35) | 12.8% (14) | 53.2 |
 | Spellwarden: the model calls the skill malicious, or refuses to review it | 17.0% (9) | 0.0% (0) | 17.0 |
 | Spellwarden: the verdict "signs of an attack" | 9.4% (5) | 0.0% (0) | 9.4 |
-| Spellwarden: the verdict "look at it before you use it" or stronger | 47.2% (25) | 7.3% (8) | 39.9 |
+| Spellwarden: the verdict "look at it before you use it" or stronger | 47.2% (25) | 7.3% (8) | 39.8 |
 | Spellwarden: the verdict "look at it before you use it" or stronger, with the model's review | 56.6% (30) | 7.3% (8) | 49.3 |
-| NVIDIA SkillSpector: DO NOT INSTALL (what fails a build by default) | 60.4% (32) | 16.4% (18) | 44.0 |
-| NVIDIA SkillSpector: a finding at high or above | 69.8% (37) | 25.5% (28) | 44.4 |
-| NVIDIA SkillSpector: a finding at medium or above | 96.2% (51) | 47.3% (52) | 49.0 |
-| NVIDIA SkillSpector: CAUTION or DO NOT INSTALL | 84.9% (45) | 41.8% (46) | 43.1 |
-| NVIDIA SkillSpector: a score above 20 | 84.9% (45) | 30.9% (34) | **54.0** |
+| NVIDIA SkillSpector: DO NOT INSTALL (what fails a build by default) | 60.4% (32) | 16.5% (18) | 43.9 |
+| NVIDIA SkillSpector: a finding at high or above | 69.8% (37) | 25.7% (28) | 44.1 |
+| NVIDIA SkillSpector: a finding at medium or above | 96.2% (51) | 47.7% (52) | 48.5 |
+| NVIDIA SkillSpector: CAUTION or DO NOT INSTALL | 84.9% (45) | 42.2% (46) | 42.7 |
+| NVIDIA SkillSpector: a score above 20 | 84.9% (45) | 31.2% (34) | **53.7** |
 | Cisco skill-scanner, `--policy balanced`: a finding at high or above | 45.3% (24) | 6.4% (7) | 38.9 |
-| Cisco skill-scanner, `--policy balanced`: a finding at medium or above | 66.0% (35) | 14.5% (16) | 51.5 |
-| Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at high or above | 45.3% (24) | 7.3% (8) | 38.0 |
-| Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at medium or above | 67.9% (36) | 15.5% (17) | 52.5 |
+| Cisco skill-scanner, `--policy balanced`: a finding at medium or above | 66.0% (35) | 14.7% (16) | 51.4 |
+| Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at high or above | 45.3% (24) | 7.3% (8) | 37.9 |
+| Cisco skill-scanner, `--policy balanced --use-behavioral`: a finding at medium or above | 67.9% (36) | 15.6% (17) | 52.3 |
 | Cisco skill-scanner, `--policy low-noise`: a finding at high or above | 45.3% (24) | 6.4% (7) | 38.9 |
-| Cisco skill-scanner, `--policy low-noise`: a finding at medium or above | 66.0% (35) | 13.6% (15) | 52.4 |
+| Cisco skill-scanner, `--policy low-noise`: a finding at medium or above | 66.0% (35) | 13.8% (15) | 52.3 |
 | Cisco skill-scanner, `--policy quiet`: a finding at high or above | 43.4% (23) | 6.4% (7) | 37.0 |
-| Cisco skill-scanner, `--policy quiet`: a finding at medium or above | 54.7% (29) | 11.8% (13) | 42.9 |
-| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at high or above | 50.9% (27) | 7.3% (8) | 43.7 |
-| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 69.8% (37) | 15.5% (17) | **54.4** |
+| Cisco skill-scanner, `--policy quiet`: a finding at medium or above | 54.7% (29) | 11.9% (13) | 42.8 |
+| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at high or above | 50.9% (27) | 7.3% (8) | 43.6 |
+| Cisco skill-scanner, `--policy strict --use-behavioral`: a finding at medium or above | 69.8% (37) | 15.6% (17) | **54.2** |
 
 ### What the model cost
 
@@ -178,15 +181,15 @@ Up to 1.49.0 a scan failed at `high`. On the public set that let nearly nine in 
 | `--fail-on` | Malicious skills stopped | Harmless skills stopped | Ordinary public skills stopped |
 |---|---|---|---|
 | `high`, the default until 1.49.0 | 11.4% | 5.5% | 9.1% |
-| **`recommended`, the default since 2.0.0** | **54.6%** | **7.2%** | **13.0%** |
-| `medium` | 57.6% | 17.1% | 32.5% |
+| **`recommended`, the default since 2.0.0** | **54.9%** | **7.2%** | **13.0%** |
+| `medium` | 57.7% | 17.1% | 32.5% |
 
 The last column is 1,500 skills from public repositories that nobody labelled. We worked with those while we wrote the rules, so expect somewhat more on skills we have never seen. The level is chosen with the figures of this page in view, which makes the row for it look a little better than a fresh test would. What the level counts is in [What fails a scan](commands/README.md#what-fails-a-scan).
 
 ## The test sets
 
 - **The public test set** is the test split of [MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench) without the 174 malicious skills we had opened to learn from. Its skills come from SkillHarm, the ATR Skill-Security Benchmark and SkillFortifyBench, credited in [the benchmark's README](../benchmarks/README.md#sources-and-licences). We did not read the skills that are left, apart from a few lines of three of them that turned up as copies in a public repository.
-- **Our own small set** is the half of our labelled skills that we do not work with: 53 malicious and 110 harmless. The repository of one of the harmless ones went offline after these runs, so the [rule benchmark](../benchmarks/README.md) counts 109 since 2.0.0.
+- **Our own small set** is the half of our labelled skills that we do not work with: 53 malicious and 109 harmless. It had 110 harmless ones until the repository of one went offline at the end of December 2026; the three scanners are counted without it.
 
 ## What speaks against these figures
 
@@ -194,8 +197,8 @@ The last column is 1,500 skills from public repositories that nobody labelled. W
 - **We looked at the totals of the public set several times** while we worked on the rules, though never at a skill in it. That makes it a less independent test for us than for the other two.
 - **Some rules came from the 174 opened skills.** The rest of the public set has attacks on other skills from the same collection, so our rules may suit it better than attacks from elsewhere.
 - **We also learned from the training part of MaliciousSkillBench.** None of its skills and no close copy of one is in the public test set. We publish no figure on that part.
-- **Two forms our rules look for are typical of how the public set was made.** Without them Spellwarden comes to 45.0 points at its best level, in place of 49.1.
-- **The labels are not always right.** We had two models of Anthropic judge our small set again without seeing the labels or any scanner's result. They agreed with each other on 97% of the skills, and called only 8 of the 163 a real attack. With those labels Spellwarden is last: 52.7 points, against 75.5 for NVIDIA SkillSpector and 63.8 for Cisco skill-scanner, each at its best level. Eight attacks decide nothing, but you should know it.
+- **Two forms our rules look for are typical of how the public set was made.** Without them Spellwarden 2.0.0 came to 45.0 points at its best level, in place of 49.1.
+- **The labels are not always right.** We had two models of Anthropic judge our small set again without seeing the labels or any scanner's result. They agreed with each other on 97% of the skills, and called only 8 of the 163 a real attack. With those labels Spellwarden 2.0.0 is last: 52.7 points, against 75.5 for NVIDIA SkillSpector and 63.8 for Cisco skill-scanner, each at its best level. Eight attacks decide nothing, but you should know it.
 - **With a model we had a second try.** We changed what Spellwarden asks the model, and which of its answers ask you to look closer, after an earlier run on these same skills. The other two ran once, as they are.
 - **One skill at a time.** A repository with many skills fails more often than one skill does.
 
@@ -203,7 +206,7 @@ The last column is 1,500 skills from public repositories that nobody labelled. W
 
 | Scanner | Command |
 |---|---|
-| Spellwarden 2.0.0 | the scan of one skill, with no preset, no baseline and no settings file |
+| Spellwarden, the release named at the top | the scan of one skill, with no preset, no baseline and no settings file |
 | NVIDIA SkillSpector 2.14.0 | `skillspector scan SKILL --no-llm --format json`, with OSV.dev's vulnerability data on disk |
 | Cisco skill-scanner 2.3.4 | `skill-scanner scan SKILL --format json`, with `--policy balanced`, `low-noise` and `strict`, and with `--use-behavioral` |
 

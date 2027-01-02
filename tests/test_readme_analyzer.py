@@ -80,7 +80,7 @@ def test_the_measured_rates_are_published_with_the_other_figures_and_the_conditi
                  "1,210 still in the set)"]
     assert "36.1% (303 of 839; 32.9% to 39.4%) | 26.2% (143 of 545; 22.7% to 30.1%)" in rules
     benchmark = README[README.index("<!-- benchmark:start -->"):README.index("<!-- benchmark:end -->")]
-    assert ("| MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 53.7% (357 of 665; 49.9% to 57.4%) | "
+    assert ("| MaliciousSkillBench test split (source-disjoint) | 1210 | medium or above | 54.0% (359 of 665; 50.2% to 57.7%) | "
             "4.6% (25 of 545; 3.1% to 6.7%) | 0 |") in benchmark  # the rule benchmark's own row today, on the skills still in the set
     for needle in (entry["set"], "default sampling (no temperature set)", "on a Claude subscription",
                    "with Claude Sonnet 5 instead of Claude Sonnet 5.5; 60 of them were found",

@@ -908,7 +908,7 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     alone = None  # 2.3.0: the verdict on the documents that a scan without the setting `dependency_folders` lists
 
     def judge_config(some: list[ConfigDocument]) -> ConfigScanResult:
-        return scan_agent_config(some, rules, model_hosts=model_hosts, user=user)
+        return scan_agent_config(some, rules, model_hosts=model_hosts, user=user, package_sources=package_sources)
 
     if usual_documents and len(usual_documents) < len(judged):
         _judged, alone = judged_documents(usual_documents, judge_config, [])
@@ -935,7 +935,8 @@ def engine_findings(found: Discovery, rules: RuleSet, notices: list[Notice], err
     # the configuration files above do not change; a finding's item is the entry's `mcp-server` item, since a source file is none
     code = [document for document in found.code_documents if document.error in (None, "truncated")]
     if code:
-        code, result = judged_documents(code, lambda some: scan_agent_config(some, rules), refused_to)
+        code, result = judged_documents(code, lambda some: scan_agent_config(some, rules, package_sources=package_sources),
+                                        refused_to)
     if code:
         shared = shared_line_items(code, rules)
         findings.extend(ReportFinding(finding, code_item(code, finding, shared)) for finding in result.findings)

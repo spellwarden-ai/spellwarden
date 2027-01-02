@@ -47,11 +47,11 @@ def _canonical(value: object) -> bytes:
 def finding_digest() -> dict:
     import golden_record
 
-    from rule_facts import ADDED_IN_2_0_0
+    from rule_facts import ADDED_SINCE_2_0_0
 
     # the two skills of SW-SKL-032 name an address at a paste site, which 2.0.0 reports at low, and the negative one of SW-SKL-037
     # starts two downloads whose checksum it compares, which 2.0.0 reports at low; no other old fixture has a new finding
-    rows = [row for row in golden_record.entries(frozenset(ADDED_IN_2_0_0))
+    rows = [row for row in golden_record.entries(frozenset(ADDED_SINCE_2_0_0))
             if not (row["rule_id"] == "SW-SKL-048" and row["fixture"].startswith("skills/SW-SKL-032/"))
             and not (row["rule_id"] == "SW-SKL-049" and row["fixture"].startswith("skills/SW-SKL-037/negative"))]
     return {"count": len(rows), "sha256": _sha(golden_record.render(rows).encode("utf-8"))}

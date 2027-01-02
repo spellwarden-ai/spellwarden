@@ -51,9 +51,9 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-002` | Credential written into an MCP server configuration | critical | critical | critical | critical |
 | `SW-CFG-003` | MCP server launched from an unpinned package | medium | high | low | `npx -y package` style launches are the common way configurations are written; strict treats an unpinned launch as supply-chain risk |
 | `SW-CFG-004` | MCP server at a raw IP address or behind a URL shortener | medium | high | medium | a hidden destination: strict raises; not common in benign configurations |
-| `SW-CFG-005` | Hook pipes remote content to a shell | high | high | high | high |
-| `SW-CFG-006` | Hook sends local file contents to an external host | critical | critical | critical | malicious indicator |
-| `SW-CFG-007` | Hook decodes and runs an encoded payload | critical | critical | critical | malicious indicator |
+| `SW-CFG-005` | Hook or MCP server start pipes remote content to a shell | high | high | high | high |
+| `SW-CFG-006` | Hook or MCP server start sends local file contents to an external host | critical | critical | critical | malicious indicator |
+| `SW-CFG-007` | Hook or MCP server start decodes and runs an encoded payload | critical | critical | critical | malicious indicator |
 | `SW-CFG-008` | Settings switch off approval prompts | high | high | high | high |
 | `SW-CFG-009` | Marketplace plugin source not pinned to a commit | medium | high | medium | supply chain: strict raises |
 | `SW-CFG-010` | Literal value under a secret name in an MCP server configuration | high | high | high | high |
@@ -63,6 +63,10 @@ A rule a later release adds is `balanced` in every preset until a release gives 
 | `SW-CFG-016` | Repository sends the model's traffic to a host of its choice | high | high | high | high for the model's address at an unknown host, medium for a known provider or a proxy |
 | `SW-CFG-017` | Sandbox weakened, or TLS check or hooks switched off | medium | high | medium | medium or low by what it opens; strict treats each hole as a direct risk |
 | `SW-CFG-018` | MCP server container started without its isolation | medium | high | medium | low for the host's network; strict treats a way to the host as a direct risk |
+| `SW-CFG-019` | Hook or MCP server start takes over the machine or destroys files | critical | critical | critical | critical for a shell or a miner, high for lost files: never lowered |
+| `SW-CFG-020` | MCP server starts with a package or a file from another place | medium | high | medium | supply chain: strict raises |
+| `SW-CFG-021` | MCP server package named like a well-known one | high | high | high | high: never lowered |
+| `SW-CFG-022` | Hidden characters in the entry of an MCP server | high | high | high | high: never lowered |
 | `SW-DEP-001` | Dependency with a known vulnerability | high | high | high | the advisory's own severity: no preset changes it |
 | `SW-DEP-002` | Known malicious package | critical | critical | critical | malicious indicator |
 | `SW-DEP-003` | Package name one slip from a widely used one | low | low | low | no preset changes the family; a slip in a name is yours to correct |

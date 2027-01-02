@@ -1,0 +1,16 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-CFG-019",
+   "severity": "critical",
+   "path": ".mcp.json",
+   "line": 3
+  },
+  {
+   "rule_id": "SW-CFG-019",
+   "severity": "high",
+   "path": ".mcp.json",
+   "line": 10
+  }
+ ]
+}

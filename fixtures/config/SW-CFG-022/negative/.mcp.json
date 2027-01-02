@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "plain": {
+      "command": "node",
+      "args": [
+        "server.js"
+      ],
+      "env": {
+        "GREETING": "caf\u00e9 \u2615\ufe0f",
+        "MODE": "strict"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+ "findings": [
+  {
+   "rule_id": "SW-CFG-021",
+   "severity": "high",
+   "path": ".mcp.json",
+   "line": 3
+  },
+  {
+   "rule_id": "SW-CFG-021",
+   "severity": "high",
+   "path": ".mcp.json",
+   "line": 10
+  },
+  {
+   "rule_id": "SW-CFG-021",
+   "severity": "high",
+   "path": ".mcp.json",
+   "line": 17
+  }
+ ]
+}

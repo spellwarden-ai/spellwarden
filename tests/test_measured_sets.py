@@ -290,7 +290,8 @@ def test_the_release_workflow_runs_the_gate_in_the_build_job_before_the_checks()
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
     runs = [step.get("run", "") for step in workflow["jobs"]["build"]["steps"]]
     gate = "uv run --locked python benchmarks/rule_benchmark.py check-measured --release"
-    assert runs.count(gate) == 1 and runs.index(gate) < runs.index("make check")
+    checks = ["uv run --locked ruff check src tests benchmarks", "make check-node", "uv build"]  # the suite itself: the job `tests` (2.4.0)
+    assert runs.count(gate) == 1 and all(runs.index(gate) < runs.index(check) for check in checks)
     step = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("run") == gate)
     assert re.fullmatch(r"[A-Za-z][^`$]*", step["name"])
 

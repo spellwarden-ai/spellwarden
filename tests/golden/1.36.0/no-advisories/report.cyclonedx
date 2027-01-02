@@ -287,6 +287,48 @@
     {
       "affects": [
         {
+          "ref": "document:.mcp.json"
+        }
+      ],
+      "analysis": {
+        "state": "in_triage"
+      },
+      "bom-ref": "finding:570352de4c976dcaf697981d3648d3b34804e7c73d25e8583c9e1b79e5f13157",
+      "description": "MCP server starts with a package or a file from another place",
+      "id": "SW-CFG-020",
+      "properties": [
+        {
+          "name": "spellwarden:location",
+          "value": ".mcp.json:20"
+        },
+        {
+          "name": "spellwarden:origin",
+          "value": "rule"
+        },
+        {
+          "name": "spellwarden:status",
+          "value": "open"
+        }
+      ],
+      "ratings": [
+        {
+          "method": "other",
+          "severity": "medium",
+          "source": {
+            "name": "Spellwarden",
+            "url": "https://spellwarden.ai/docs/rules/sw-cfg-020?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+          }
+        }
+      ],
+      "recommendation": "Remove the variable or option, or name the registry under package_sources in the settings file if your organisation runs it.",
+      "source": {
+        "name": "Spellwarden",
+        "url": "https://spellwarden.ai/docs/rules/sw-cfg-020?utm_source=scanner&utm_medium=cyclonedx&utm_campaign=ai-bom"
+      }
+    },
+    {
+      "affects": [
+        {
           "ref": "skill:skills/report"
         }
       ],

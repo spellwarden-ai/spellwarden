@@ -1,0 +1,34 @@
+{
+  "mcpServers": {
+    "official": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github@2025.4.8"
+      ],
+      "env": {
+        "NPM_CONFIG_REGISTRY": "https://registry.npmjs.org"
+      }
+    },
+    "own": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github@2025.4.8"
+      ],
+      "env": {
+        "NPM_CONFIG_REGISTRY": "${COMPANY_REGISTRY}"
+      }
+    },
+    "memory": {
+      "command": "node",
+      "args": [
+        "server.js"
+      ],
+      "env": {
+        "NODE_OPTIONS": "--max-old-space-size=4096 --require dotenv/config",
+        "LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2"
+      }
+    }
+  }
+}

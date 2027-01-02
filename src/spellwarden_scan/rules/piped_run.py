@@ -559,7 +559,7 @@ def _other_input(statement: Any) -> bool:
                and _ITSELF.fullmatch(spelled.strip()) is None for child in statement.children)
 
 
-_OWN_PROGRAM = {"sh": re.compile(r"-[a-z]*c\Z"), "pwsh": re.compile(r"-(?:c|command)\Z", re.I), "su": re.compile(r"-[a-z]*c\Z|--command\Z"), "php": re.compile(r"-r\Z")}
+_OWN_PROGRAM = {"sh": re.compile(r"-[A-Za-z]*c[A-Za-z]*\Z"), "pwsh": re.compile(r"-(?:c|command)\Z", re.I), "su": re.compile(r"-[a-z]*c\Z|--command\Z"), "php": re.compile(r"-r\Z")}
 _PROGRAM_OPTION = re.compile(r"-\w*[ceE]\Z|--(?:eval|print)\Z")
 
 
@@ -568,6 +568,36 @@ def _prints_a_download(part: Any, text: Text) -> bool:
     inside = [child for child in part.children if child.is_named and child.type != "comment"]
     last = inside[-1] if inside else None
     return last is not None and not _to_a_file(last) and _fetches(last, text) and (last.type != "pipeline" or all(_hands_on(stage, text) for stage in last.children if stage.is_named))
+
+
+_DEEPEST = 4  # shells written inside each other
+
+
+def _runs_inside(program: str, text: Text, depth: int) -> bool:
+    """2.4.0: the program of `sh -c '...'` runs a download itself: `bash -c 'eval "$(curl ...)"'`. One nested deeper than anybody writes counts as one."""
+    if not CANDIDATE.matches(program) or "|" not in program and _NO_PIPE.search(program) is None:
+        return False
+    if depth >= _DEEPEST or len(program) > weigh_shell.TEXT or textparse.slow_alone(program):
+        return True
+    return next(_rows(textparse.parse("bash", program, text.path, text.package.meter), text, depth=depth + 1), None) is not None
+
+
+def _programs_of_a_shell(kind: str, args: Sequence[str | None]) -> Iterator[str]:
+    """Every word that `sh -c` or `su -c` can take as its program: each one behind an option that holds a `c`, in any order and glued to others, and each
+    one behind a word that is not known. Which of them it is, the options decide (`-c -o pipefail`, two `-c` of `su`); a word too many is a text that
+    runs a download as well."""
+    asked = False
+    for word in args:
+        if word is None:
+            asked = True
+            continue
+        if asked and not word.startswith(("-", "+")):
+            yield word
+        if word.startswith(("-", "+")):
+            head, _, rest = word.partition("=")
+            if kind == "su" and "c" in head:
+                yield rest or word[word.index("c") + 1:]  # `--command=...`, `-c...`
+            asked = asked or "c" in head and (kind == "su" or not word.startswith("--"))
 
 
 _A_COMMAND_BEGINS = re.compile(r"(?:\A|[;&|\n(]|\b(?:then|do|else|exec|eval)\s)\s*\Z")
@@ -587,7 +617,7 @@ def _begins_with(word: Any) -> Iterator[Any]:
                 yield child
 
 
-def _given_as_program(node: Any, text: Text) -> bool:
+def _given_as_program(node: Any, text: Text, depth: int = 0) -> bool:
     """`bash -c "$(curl ...)"`, `python3 -c`, `bash <<< "$(curl ...)"`, a here-document of it, `bash <(curl ...)`, `source <(curl ...)`."""
     spelled = text.words(node)
     words, _handed = _behind(spelled)
@@ -596,8 +626,10 @@ def _given_as_program(node: Any, text: Text) -> bool:
     sources = name in ("source", ".")
     if not sources and (kind not in _READERS and kind not in ("sh", "pwsh", "su") or kind in ("deno", "tclsh")):
         return False
+    if kind in ("sh", "su") and any(_runs_inside(program, text, depth) for program in _programs_of_a_shell(kind, words[1:])):
+        return True
     option = _OWN_PROGRAM.get(kind, _PROGRAM_OPTION)
-    before, started = None, False
+    before, started, operands = None, False, 0  # `operands`: how many words belong to an `-o` in front
     for child in node.children:
         if not child.is_named or child.type == "variable_assignment":
             continue
@@ -612,6 +644,15 @@ def _given_as_program(node: Any, text: Text) -> bool:
             if any(_prints_a_download(part, text) for part in _begins_with(child)):
                 return True
         started = started or value is not None and _name(value) == name or child == node.child_by_field_name("name") and _name(textread.text(child)) == name
+        if kind == "sh" and started and value is not None:
+            waits = before is not None and option.match(before) is not None
+            if value.startswith(("-", "+")):
+                operands += 0 if value.startswith("--") else value.count("o") + value.count("O")
+                if waits:
+                    continue  # `-c -e`, `-c --`: the program is still to come
+            elif waits and operands:
+                operands -= 1
+                continue  # `-c -o pipefail`
         before = value if value is not None else textread.text(child) if child.type == "command_name" else "x"
     return _fed(node, text) and _runs(words, text, 0)
 
@@ -636,7 +677,7 @@ def _fed(node: Any, text: Text) -> bool:
     return False
 
 
-def _evaluates(node: Any, text: Text, shell: bool) -> bool:
+def _evaluates(node: Any, text: Text, shell: bool, depth: int = 0) -> bool:
     """`eval "$(curl ...)"`, a command that is what a download prints, or an interpreter that gets one as its program."""
     head = node.child_by_field_name("name")
     if head is None or len(head.children) != 1:
@@ -647,7 +688,7 @@ def _evaluates(node: Any, text: Text, shell: bool) -> bool:
         words = [child for child in node.children if child.is_named and child != head]
         held = [part for word in words for part in (word, *word.children) if part.type == "command_substitution"]
     else:
-        return _given_as_program(node, text)
+        return _given_as_program(node, text, depth)
     return any(_prints_a_download(part, text) for part in held)
 
 
@@ -657,12 +698,12 @@ def _with_input(node: Any) -> str:
     return textread.text(around if around is not None and around.type == "redirected_statement" and around.children[0] == node else node)
 
 
-def _rows(root: Any, text: Text, *, shell: bool = True) -> Iterator[int]:
+def _rows(root: Any, text: Text, *, shell: bool = True, depth: int = 0) -> Iterator[int]:
     """The first row of each pipeline that runs a download, and of each command that is made of one. `shell`: the text is known to be a shell's."""
     for node in textparse.walk(root, text.package.meter, text.path):
         if node.type == "pipeline" and not node.has_error and CANDIDATE.matches(textread.text(node)) and _pipeline_runs(node, text):
             yield node.start_point[0]
-        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := _with_input(node)) is not None and CANDIDATE.matches(spelled) and _evaluates(node, text, shell):
+        elif node.type == "command" and not node.has_error and _NO_PIPE.search(spelled := _with_input(node)) is not None and CANDIDATE.matches(spelled) and _evaluates(node, text, shell, depth):
             yield node.start_point[0]
 
 

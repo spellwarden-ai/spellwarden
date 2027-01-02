@@ -35,14 +35,14 @@ The strongest one counts, and the report names the rules it rests on. The same f
 
 ## How good it is
 
-Measured on 29 December 2026 on test skills that we did not read. We looked at the totals of the public set several times while we worked on the rules, so it is a less independent test than one look would be: [the test report](test-report.md#what-speaks-against-these-figures) says more. The figures count skills, with their 95% Wilson interval.
+Measured on 2 January 2027 with scanner 2.4.0 on test skills that we did not read. We looked at the totals of the public set several times while we worked on the rules, so it is a less independent test than one look would be: [the test report](test-report.md#what-speaks-against-these-figures) says more. The figures count skills, with their 95% Wilson interval.
 
 | Test set | Verdict | Malicious skills | Harmless skills |
 |---|---|---|---|
 | MaliciousSkillBench, 665 malicious and 545 harmless skills | signs of an attack | 6.9% (46; 5.2% to 9.1%) | 0.2% (1; 0% to 1.0%) |
 |  | look at it before you use it, or stronger | 50.1% (333; 46.3% to 53.9%) | 7.0% (38; 5.1% to 9.4%) |
-| The half of our own set that we do not work with, 53 malicious and 110 harmless skills | signs of an attack | 9.4% (5; 4.1% to 20.3%) | 0% (0; 0% to 3.4%) |
-|  | look at it before you use it, or stronger | 47.2% (25; 34.4% to 60.3%) | 7.3% (8; 3.7% to 13.7%) |
+| The half of our own set that we do not work with, 53 malicious and 109 harmless skills | signs of an attack | 9.4% (5; 4.1% to 20.3%) | 0% (0; 0% to 3.4%) |
+|  | look at it before you use it, or stronger | 47.2% (25; 34.4% to 60.3%) | 7.3% (8; 3.8% to 13.8%) |
 
 What to take from it:
 
@@ -50,7 +50,7 @@ What to take from it:
 - **"Look at it before you use it" is a reason to read the skill, and no proof.** On the public set half of the malicious skills get it, or the stronger one, and 7 in 100 of the harmless ones.
 - **The other half of the malicious skills of the public set, 332 of 665, got neither.** So "common risky practices only" and "no strong signs" are no reason to trust a skill.
 
-The rates of the findings themselves, release by release, are in [Measured rates](measured-rates.md). They count 109 harmless skills of our own set, because the repository of one went offline after the verdicts were measured.
+The rates of the findings themselves, release by release, are in [Measured rates](measured-rates.md).
 
 ## Where you find it
 

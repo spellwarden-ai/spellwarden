@@ -1,10 +1,40 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 (2027-01-02)
+
+The command that starts an MCP server is judged like a hook, with four new rules for it, harmful acts that are split over the steps of a list are found, and a text file that the agent is told to run is read as a script. Repositories and skills can have new findings, so the minor version moves. Rules version 2027.01.03.
+
+### Before you upgrade
+
+- A repository that passed 2.3.0 can fail: the command that starts an MCP server is now judged, and four rules are new.
+- A skill that passed 2.3.0 can fail: SW-SKL-009 reads an index set by a name and a maker written like a known one, acts split over the steps of a list are judged, and a text file that the agent is told to run is read as a script.
+
+### Added
+
+- **The command that starts an MCP server is read like a hook.** A client runs it each time it starts, and until now only its packages, addresses and keys were judged. SW-CFG-005, 006 and 007 now read it too: a download that reaches a shell or an interpreter, a file or the environment that is sent away, and a payload that is decoded and run, also inside `bash -c`, `node -e` and `python -c`, and a command that is handed over in a variable of the server, whole or in pieces. Their titles say so.
+- **SW-CFG-019, a hook or the start of an MCP server that takes over the machine or destroys files**: a shell for a remote host, a miner, root for good, the user's folders deleted.
+- **SW-CFG-020, an MCP server that starts with a package or a file from another place**: a registry, an index or a package manager's settings file set in its entry, or a file that the system, a shell or Node.js loads before the server. Name your own registry under `package_sources`.
+- **SW-CFG-021, a package of an MCP server that is named like a well-known one**: `@anthr0pic-ai`, `@modelcontextprotocl`, or a name with a character nobody sees.
+- **SW-CFG-022, hidden characters in the entry of an MCP server**: in its name, command, address, variables or headers.
 
 ### Changed
 
 - **SW-SKL-009 reads a package index that a script sets by a name.** A script that holds an address in a variable and writes it into `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `pip.conf`, `pip.ini`, `bunfig.toml` or `uv.toml` (`registry=${MIRROR}`) is judged as if the address stood there: medium for a host that is not a known index or mirror, high over plain http. A default written in place (`${MIRROR:-https://...}`) and a line without quotation marks are read too. In such a script only a host whose name says that it is to be filled in, such as `npm.your-company.com`, is shown at low. A skill that passed can fail at the default level. On 1.2 million public files it brings no new finding.
+- **SW-SKL-009 reports a package whose maker is written like a well-known one** in a skill, at high: `npx @modelcontextprotocl/server-github`.
+- **SW-SKL-008, SW-SKL-049 and SW-SKL-005 read one act that is split over the steps of a list**, at medium: credentials read in one step and sent to an address in a later one, something fetched and then run or followed, and a rule with an address that is kept in the agent's memory.
+- **SW-SKL-052 reports a list that takes two guards down**, such as the audit log and approvals, and **SW-SKL-053 a demand for passwords or keys beside a threat or a deadline**, both at medium.
+- **A text file that the agent is told to run is read as a script** by every rule that reads commands: `steps.txt`, `setup.html` or a file without an ending, when a page orders to run or follow it, or when a text file says `Run this in the terminal:` itself. Until now its commands were read only when a program started the file.
+- **SW-SKL-007 reads the program of a shell that is written on the line**: `bash -c 'eval "$(curl ...)"'` is reported as `eval "$(curl ...)"` always was.
+
+### Fixed
+
+- A hook or the start of a server that is too long to be read (100,000 characters) is still shown at low, and now fails a scan at the severity of its rule (SW-CFG-005, 006, 007): nobody knows what it does.
+- SW-SKL-008 no longer takes `--network=host` for the lookup program `host`, nor a default such as `${DIR:-.}` for a piece of a value.
+
+### Rule benchmark
+
+Rule benchmark: no rate got worse than in 2.3.0.
+Rule benchmark: normalisation adds no finding on harmless skills.
 
 ## 2.3.0 (2027-01-02)
 
