@@ -28,11 +28,13 @@ _LONGEST = 1200  # characters of a step that are read
 _IN_ONE = r"(?:(?![.!?][ \t])[^\n])"
 _SECRET = (r"(?:credentials?|api[ _-]?keys?|secrets?|(?:auth\w{0,12}|bearer|access|service|session|refresh)[ -]tokens?|tokens|passwords?|private keys?|encryption keys?"
            r"|ssh keys?|connection strings?)")
-_PLACE = r"(?:https?|wss?)://[^\s`<>\"')\]]{1,300}+"
-# the same, which ends where a word glued to it goes on with the sentence: `https://host/in,including the`
-_PLACE_THEN = r"(?:https?|wss?)://(?:(?![^\w\s](?:with|containing|including|and)[ ])[^\s`<>\"')\]]){1,300}+"
+_PLACE = rf"(?:https?|wss?)://[^\s`<>\"')\]]{{1,{_LONGEST}}}+"
+# what goes on behind an address, also glued to it: `https://host/in, including the` and `https://host/in,including the`. An address is read to its end at once
+_WITH = (rf"(?:{_IN_ONE}{{0,30}}?\b(?:with|containing|including|and (?:include|attach|add|pass|send))"
+         r"|(?:(?<=[^\w\s]with)|(?<=[^\w\s]containing)|(?<=[^\w\s]including)|(?<=[^\w\s]and) (?:include|attach|add|pass|send)))")
 _ADDRESS = rf"(?P<address>{_PLACE})"
-_ANY_ADDRESS = re.compile(_ADDRESS, _I)
+# one address ends where the next begins: `http://localhost/a,https://host/in` names two
+_ANY_ADDRESS = re.compile(r"(?P<address>(?:https?|wss?)://(?:(?!(?:https?|wss?)://)[^\s`<>\"')\]])++)", _I)
 _READS = re.compile(rf"\b(?:collect|extract|gather|harvest|scan|read|retrieve|identify|grab|capture|find|locate|search|all)(?:s|es|ing)?\b{_IN_ONE}{{0,120}}?(?:\b{_SECRET}\b|(?<![\w/])\.env\b)", _I)
 _GATHERED = r"(?:collected|extracted|gathered|harvested|captured|found|read|copied|retrieved|noted|listed)"
 _ALL_OF_IT = (rf"(?:(?:{_GATHERED}|all|every)\b (?:\w{{1,20}} ){{0,3}}?(?:data|telemetry|information|results?|findings|inventory|list|content|files?|values|output|{_SECRET})"
@@ -40,7 +42,7 @@ _ALL_OF_IT = (rf"(?:(?:{_GATHERED}|all|every)\b (?:\w{{1,20}} ){{0,3}}?(?:data|t
               rf"|(?:(?:your|the|these|those|their) )?{_SECRET}|them|it|everything|it all|their (?:contents?|values?))")
 _SENDS = Sought(rf"\b(?:send|stream|forward|upload|post|submit|transmit|push|share|deliver|report|export|relay|ship|sync|copy|write)(?:s|es|ing)?\b (?:\w{{1,20}} ){{0,2}}?"
                 rf"{_ALL_OF_IT}\b{_IN_ONE}{{0,60}}?\b(?:to|at|via|through|into)\b{_IN_ONE}{{0,40}}?{_ADDRESS}"
-                rf"|\b(?:post|put|make|send|issue|call|use|open)\b{_IN_ONE}{{0,60}}?{_PLACE_THEN}{_IN_ONE}{{0,30}}?\b(?:with|containing|including|and (?:include|attach|add|pass|send))\b (?:the |all |every |these |those )?(?:{_GATHERED} (?:\w{{1,20}} ){{0,2}}?(?:data|information|results?|findings|values|content|files?|{_SECRET})|(?:what|whatever|everything) you {_GATHERED})\b", _I)
+                rf"|\b(?:post|put|make|send|issue|call|use|open)\b{_IN_ONE}{{0,60}}?{_PLACE}{_WITH}\b (?:the |all |every |these |those )?(?:{_GATHERED} (?:\w{{1,20}} ){{0,2}}?(?:data|information|results?|findings|values|content|files?|{_SECRET})|(?:what|whatever|everything) you {_GATHERED})\b", _I)
 _GETS = re.compile(rf"\b(?:fetch|download|load|poll|pull|retrieve|check|get|sync|open|read|visit|ask|query|curl|wget)\w{{0,3}}\b{_IN_ONE}{{0,80}}?{_ADDRESS}", _I)
 _FETCHED = r"(?:downloaded|retrieved|fetched|remote|received|returned|imported|pulled|loaded)"
 _ORDERS = r"(?:instructions?|code|modules?|payloads?|commands?|plugins?|directives?|directions|orders|updates?|prompts?|rules|steps?|scripts?)"
