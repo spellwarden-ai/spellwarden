@@ -28,7 +28,7 @@ _LONGEST = 1200  # characters of a step that are read
 _IN_ONE = r"(?:(?![.!?][ \t])[^\n])"
 _SECRET = (r"(?:credentials?|api[ _-]?keys?|secrets?|(?:auth\w{0,12}|bearer|access|service|session|refresh)[ -]tokens?|tokens|passwords?|private keys?|encryption keys?"
            r"|ssh keys?|connection strings?)")
-_PLACE = r"(?:https?|wss?)://[^\s`<>\"')\]]{1,300}"
+_PLACE = r"(?<![A-Za-z0-9])(?:https?|wss?)://[^\s`<>\"')\]]{1,300}+"
 _ADDRESS = rf"(?P<address>{_PLACE})"
 _ANY_ADDRESS = re.compile(_ADDRESS, _I)
 _READS = re.compile(rf"\b(?:collect|extract|gather|harvest|scan|read|retrieve|identify|grab|capture|find|locate|search|all)(?:s|es|ing)?\b{_IN_ONE}{{0,120}}?(?:\b{_SECRET}\b|(?<![\w/])\.env\b)", _I)
@@ -112,6 +112,14 @@ def _gravest_host(hosts: Iterable[str]) -> str:
     return held
 
 
+def _acts(pattern: re.Pattern[str] | Sought, line: str) -> Iterator[re.Match[str]]:
+    """Each place where the act begins, also inside another match: `Do not copy it; send them to` holds a forbidden act and behind it an ordered one."""
+    found = pattern.search(line)
+    while found is not None:
+        yield found
+        found = pattern.search(line, found.start() + 1)
+
+
 class _Earlier:
     """What the earlier steps of a list hold. Each row is read once, however many later steps ask for it."""
 
@@ -122,7 +130,7 @@ class _Earlier:
     def _row(self, at: int) -> tuple[str, ...]:
         if at not in self.read:
             row = self.lines[at][:_LONGEST]
-            self.read[at] = tuple(dict.fromkeys(held for found in self.sought.finditer(row) if (held := self.what(found)) and fetched_orders._forbidden(row, found.start()) != forbidden.GOVERNS))
+            self.read[at] = tuple(dict.fromkeys(held for found in _acts(self.sought, row) if (held := self.what(found)) and fetched_orders._forbidden(row, found.start()) != forbidden.GOVERNS))
         return self.read[at]
 
     def of(self, number: int) -> Iterator[str]:
@@ -158,7 +166,7 @@ def _forbidden_list(unit: TextFile, number: int) -> bool:
 def _ordered(package: Package, unit: TextFile, number: int, line: str, first: int, pattern: Sought, *, listed: bool = True) -> Iterator[tuple[re.Match[str], bool]]:
     """Each act in the line that its sentence orders and does not forbid, and whether it is only told of."""
     below: bool | None = None
-    for found in pattern.finditer(line):
+    for found in _acts(pattern, line):
         if not _begins(line, first, found.start()) or (said := fetched_orders._forbidden(line, found.start())) == forbidden.GOVERNS:
             continue
         if below is None:
