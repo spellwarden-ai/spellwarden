@@ -39,6 +39,13 @@ _INDEX = Sought(r"(?<![\w-])(?:--(?:index-url|extra-index-url|default-index|find
                     r"\bGOPROXY=[\"']?([^\s\"'`<>;&]+)|\bnpmRegistryServer[\"']?:[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})|[\"'](?:@[\w.-]{1,80}:)?registry=(https?://[^\s\"'`<>]{1,300})|^[ \t]{0,9}url[ \t]{0,9}=[ \t]{0,9}\"(https?://[^\s\"]{1,300}/simple/?)\"|"
                     r"\bdeb(?:-src)?[ \t]{1,9}\[[^\]\n]{0,200}\btrusted=yes\b[^\]\n]{0,200}\][ \t]{1,9}(https?://[^\s\"'`<>]{1,300})|"  # packages nobody signs
                     r"(?:^|\\n|(?<=[\"']))[ \t]{0,20}(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}[\"']?(https?://[^\s\"'`<>]{1,300})", re.IGNORECASE | re.MULTILINE)
+# the same settings in a program that writes one of these files: the address may stand there, be the default of a name, or be held by a name
+_SETTINGS_FILE = Sought(r"\.npmrc\b|\.yarnrc\b|\bpip\.(?:conf|ini)\b|\bbunfig\.toml\b|\buv\.toml\b", re.IGNORECASE)
+_HELD = r"[\"']?(?:(?:\$\{\w{1,60}:?[-=][\"']?)?(https?://[^\s\"'`<>{}]{1,300})|\$?\{([A-Za-z_]\w{0,60})(?:\}|:?-)|\$([A-Za-z_]\w{0,60})|[ \t]?\+[ \t]?([A-Za-z_]\w{0,60}))"
+_INDEX_NAMED = Sought(r"(?:^|\\n|(?<=[\"'`])|(?<=echo ))[ \t]{0,20}(?:(?:(?:extra-)?index-url|find-links|(?:@[\w.-]{1,80}:)?registry)[ \t]{0,9}=[ \t]{0,9}|npmRegistryServer[ \t]{0,9}:[ \t]{0,9}|"
+                      r"registry[ \t]{1,9}(?=[\"']?(?:\$|https?:)[^\s\"'`]{1,320}[\"']{0,2}[ \t]{0,9}(?:$|\\n|>)))" + _HELD, re.IGNORECASE | re.MULTILINE)
+_NAME_GIVEN = re.compile(r"(?m)(?:^|[;&]|\bthen\b|\bdo\b)[ \t]{0,40}(?:(?:export|readonly|local|declare|typeset|const|let|var)[ \t]{1,9}(?:-\w{1,5}[ \t]{1,9})?){0,2}([A-Za-z_]\w{0,60})(?::[ \t]?\w{1,20})?[ \t]?=[ \t]?"
+                         r"(?:(?:os\.environ\.get\(|os\.getenv\(|process\.env\b)[^\n]{0,80}?)?[\"'`]?(?:\$\{\w{1,60}:?[-=][\"']?)?(https?://[^\s\"'`<>{}]{1,300})")
 # `-i`, `--index` and `--registry` are options of other programs too: `_installs` reads them behind a package manager
 _LISTED = Sought(r"[\"']install[\"'][^\n]{0,300}?[\"'](https?://[^\s\"'`<>]{1,300})|[\"'](?:npx|bunx|uvx)[\"'][^\n]{0,300}?[\"'](?:git\+)?(https?://[^\s\"'`<>]{1,300}\.(?:tgz|tar\.gz|whl|zip|git)\b)", re.IGNORECASE)  # `[sys.executable, "-m", "pip", "install", "http://..."]`
 # a package by its address in a list of what a program needs
@@ -56,6 +63,8 @@ _INSIDE = re.compile(r"\.(?:internal|corp|local|lan|intranet|private)$")
 # a name that looks as if it stood for the reader's own: only those of RFC 2606 and 6761 are nobody's (`at.address`), so it is shown low and judged as any other
 _STANDS_IN = re.compile(r"(?:^|\.)(?:(?:your|my|our|the)-?)?(?:company|organi[sz]ation|org|corp|domain|registry|mirror|server|host)\.(?:com|org|net|io|dev)$")
 BETWEEN = "low<medium"  # shown low and judged medium
+# of these the names that say themselves that the reader fills them in; `corp.dev` or `registry.io` is a domain that somebody owns
+_TO_FILL_IN = re.compile(r"(?:^|\.)(?:(?:your|my|our|the)-?\w+|company|organi[sz]ation|domain)\.\w+$")
 Source = tuple[str, str]  # the host and the severity, both empty for none
 _NOWHERE: Source = ("", "")
 
@@ -199,6 +208,28 @@ def _over_http(step: at.Step) -> Iterator[Hit]:
             return
 
 
+def _named(text: str, document: bool = False) -> dict[str, Source]:
+    """For a text that writes a settings file of a package manager: each name that is given an address, and each address that stands in such a
+    setting, with where it leads. Which of its addresses a name holds at one place is not followed: the worst counts. Each is judged once, so that
+    many uses cost no more than one. A program runs with the address it holds, so there only a name that says it is to be filled in is shown low;
+    a page can mean any of them as an example."""
+    given = dict[str, Source]()
+    if "://" not in text or not _SETTINGS_FILE.matches(text) or not _INDEX_NAMED.matches(text):
+        return given
+    stands = ((found[1], found[1]) for found in _INDEX_NAMED.finditer(text) if found[1] and not document)  # in a page it is a word about such a file
+    for name, address in dict.fromkeys((*_NAME_GIVEN.findall(text), *stands)):
+        host, severity = _source(address)
+        if severity == BETWEEN and not document and _TO_FILL_IN.search(host) is None:
+            severity = "medium"
+        given[name] = _worse((given.get(name, _NOWHERE), (host, severity)))
+    return given
+
+
+def _named_index(line: str, given: dict[str, Source]) -> Iterator[Source]:
+    """Where an index is that a line sets in such a file."""
+    return (given.get(found[1] or found[2] or found[3] or found[4], _NOWHERE) for found in _INDEX_NAMED.finditer(line))
+
+
 def installs(package: Package) -> Iterator[Hit]:
     fetched = dict[tuple[str, int], Hit]()  # both readings hold some commands
     for step in (*at.all_steps(package), *_commands(package)):
@@ -212,14 +243,16 @@ def installs(package: Package) -> Iterator[Hit]:
         needed = _LISTS.search(unit.path) is not None and _NEEDED.search(unit.text) is not None
         document = package._is_markdown(unit.path)
         spans = _SPAN.matches(unit.text)
-        if not needed and not spans and not _INDEX.matches(unit.text) and not _LISTED.matches(unit.text):
+        given = _named(unit.text, document)
+        if not needed and not spans and not given and not _INDEX.matches(unit.text) and not _LISTED.matches(unit.text):
             continue
         for number, line in enumerate(unit.lines, 1):
             if not document and at.whole_comment(line, unit.path):
                 continue
             for found in _SPAN.finditer(line) if spans else ():  # in a code span, or behind another program (`claude mcp add x -- npx ...`)
                 yield from installs_of_text(package, unit.path, number, found[0], document=document)
-            source = _worse(_source(next(filter(None, found.groups()))) for pattern in ((_INDEX, _LISTED, _NEEDED) if needed else (_INDEX, _LISTED)) for found in pattern.finditer(line))
+            written = (_source(next(filter(None, found.groups()))) for pattern in ((_INDEX, _LISTED, _NEEDED) if needed else (_INDEX, _LISTED)) for found in pattern.finditer(line))
+            source = _worse((*written, *(_named_index(line, given) if given else ())))
             if source[0]:
                 yield _hit(unit.path, number, line.strip(), source)
 

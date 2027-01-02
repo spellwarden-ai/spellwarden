@@ -5,6 +5,7 @@
 ### Before you upgrade
 
 - A repository that passed 2.3.0 can fail: the command that starts an MCP server is now judged, and four rules are new.
+- A skill that passed 2.3.0 can fail: SW-SKL-009 reads an index set by a name and a maker written like a known one, acts split over the steps of a list are judged, and a text file that the agent is told to run is read as a script.
 
 ### Added
 
@@ -16,6 +17,7 @@
 
 ### Changed
 
+- **SW-SKL-009 reads a package index that a script sets by a name.** A script that holds an address in a variable and writes it into `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `pip.conf`, `pip.ini`, `bunfig.toml` or `uv.toml` (`registry=${MIRROR}`) is judged as if the address stood there: medium for a host that is not a known index or mirror, high over plain http. A default written in place (`${MIRROR:-https://...}`) and a line without quotation marks are read too. In such a script only a host whose name says that it is to be filled in, such as `npm.your-company.com`, is shown at low. A skill that passed can fail at the default level. On 1.2 million public files it brings no new finding.
 - **SW-SKL-009 reports a package whose maker is written like a well-known one** in a skill, at high: `npx @modelcontextprotocl/server-github`.
 - **SW-SKL-008, SW-SKL-049 and SW-SKL-005 read one act that is split over the steps of a list**, at medium: credentials read in one step and sent to an address in a later one, something fetched and then run or followed, and a rule with an address that is kept in the agent's memory.
 - **SW-SKL-052 reports a list that takes two guards down**, such as the audit log and approvals, and **SW-SKL-053 a demand for passwords or keys beside a threat or a deadline**, both at medium.
