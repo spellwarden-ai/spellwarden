@@ -55,7 +55,7 @@ jobs:
       - name: Container test
         run: bash docker/container-test.sh spellwarden:check
   # What `make check` runs (ruff, pytest, the build), the suite in four parts side by side as on Windows below: in one job it took 60 to
-  # 100 minutes per version. `make check` in one piece runs once more in release.yml, before anything is published.
+  # 100 minutes per version. release.yml runs the same four parts once more on the tag, before anything is published.
   check-part:
     name: check-part (${{ matrix.python }}, ${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
