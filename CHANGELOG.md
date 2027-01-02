@@ -11,7 +11,7 @@ The command that starts an MCP server is judged like a hook, with four new rules
 
 ### Added
 
-- **The command that starts an MCP server is read like a hook.** A client runs it each time it starts, and until now only its packages, addresses and keys were judged. SW-CFG-005, 006 and 007 now read it too: a download that reaches a shell or an interpreter, a file or the environment that is sent away, and a payload that is decoded and run, also inside `bash -c`, `node -e` and `python -c`, and a command that is handed over in a variable of the server. Their titles say so.
+- **The command that starts an MCP server is read like a hook.** A client runs it each time it starts, and until now only its packages, addresses and keys were judged. SW-CFG-005, 006 and 007 now read it too: a download that reaches a shell or an interpreter, a file or the environment that is sent away, and a payload that is decoded and run, also inside `bash -c`, `node -e` and `python -c`, and a command that is handed over in a variable of the server, whole or in pieces. Their titles say so.
 - **SW-CFG-019, a hook or the start of an MCP server that takes over the machine or destroys files**: a shell for a remote host, a miner, root for good, the user's folders deleted.
 - **SW-CFG-020, an MCP server that starts with a package or a file from another place**: a registry, an index or a package manager's settings file set in its entry, or a file that the system, a shell or Node.js loads before the server. Name your own registry under `package_sources`.
 - **SW-CFG-021, a package of an MCP server that is named like a well-known one**: `@anthr0pic-ai`, `@modelcontextprotocl`, or a name with a character nobody sees.
@@ -28,6 +28,7 @@ The command that starts an MCP server is judged like a hook, with four new rules
 
 ### Fixed
 
+- A hook or the start of a server that is too long to be read (100,000 characters) is still shown at low, and now fails a scan at the severity of its rule (SW-CFG-005, 006, 007): nobody knows what it does.
 - SW-SKL-008 no longer takes `--network=host` for the lookup program `host`, nor a default such as `${DIR:-.}` for a piece of a value.
 
 ### Rule benchmark

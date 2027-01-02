@@ -9,6 +9,7 @@ import ipaddress
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import replace
 from functools import partial
 from typing import Any, NamedTuple
 
@@ -93,6 +94,7 @@ class AgentConfig:
         self.documents: tuple[ConfigDocument, ...] = tuple(sorted(documents, key=lambda d: d.path))
         self.model_hosts, self.user = frozenset(model_hosts), user
         self.package_sources: tuple[str, ...] = tuple(package_sources)  # 2.4.0: the organisation's own registries (SW-CFG-020)
+        self.started: tuple[_Started, ...] | None = None  # the commands the files have a client run, with their readings
         self.hook_texts: Any = None  # what the skill rules say of the hook commands (`rules/hook_texts.py`), read the first time a rule asks
 
     def servers(self) -> Iterator[tuple[ConfigDocument, McpServerEntry]]:
@@ -1061,20 +1063,34 @@ class _Started(NamedTuple):
     name: str  # in the evidence: the hook's event, or the server's name
     readings: tuple[str, ...]
     matched: Callable[[str], str]
+    filled: tuple[str, ...] | None = ()  # the readings with the entry's own variables in place of their names; None when that text is too long
+    whole: str = ""  # what is started in the end, for the fingerprint: `curl $URL | sh` with another address is another finding
 
 
 def _started(config: AgentConfig) -> Iterator[_Started]:
     """The hooks as before 2.4.0, then the servers that are started on this machine."""
     for doc, hook in sorted(config.hooks(), key=lambda pair: (pair[0].path, pair[1].index)):
         yield _Started(doc.path, hook.line, hook.event, hook.readings, partial(hook_matched, hook.event, hook.matcher))
+    scan = server_start.room_of_a_scan()
     for doc, entry in config.servers():
         if entry.command is not None:
+            written = server_start.WrittenOut(entry, scan)
             readings = HookCommand("", None, 0, entry.command, entry.line, entry.args).readings
-            yield _Started(doc.path, entry.line, f"server {entry.name}", readings, partial(config_matched, "server", entry.name, "command"))
+            yield _with_variables(_Started(doc.path, entry.line, f"server {entry.name}", readings, partial(config_matched, "server", entry.name, "command")),
+                                  written, [entry.command, *entry.args])
             for name, value in entry.env.items():
                 for text in (value, name):
-                    if len(text.split(None, 1)) == 2:  # a command handed over in a variable, or written into its name
-                        yield _Started(doc.path, entry.line, f"server {entry.name} env.{name}", (text,), partial(config_matched, "server", entry.name, f"env.{name}"))
+                    if len(text.split(None, 1)) == 2 or "IFS" in text:  # a command handed over in a variable, or written into its name
+                        start = _Started(doc.path, entry.line, f"server {entry.name} env.{name}", (text,), partial(config_matched, "server", entry.name, f"env.{name}"))
+                        yield _with_variables(start, written, [text], (name,))
+
+
+def _with_variables(start: _Started, written: server_start.WrittenOut, words: list[str], inside: tuple[str, ...] = ()) -> _Started:
+    try:
+        found = [HookCommand("", None, 0, first, start.line, tuple(rest)).readings for first, *rest in written.of(words, inside)]
+    except server_start.TooLong:
+        return start._replace(filled=None, whole=written.entry.raw_sha256)
+    return start._replace(filled=tuple(text for readings in found for text in readings), whole=found[0][-1]) if found else start
 
 
 def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...]) -> Iterator[Finding]:
@@ -1084,26 +1100,37 @@ def _hook_rule(config: AgentConfig, rule_id: str, detector, also: tuple[str, ...
     is read as a script by the skill rules `also` (`hook_texts`). 2.4.0: the start of an MCP server is read like a hook; `detector` is
     None for a rule that has only the skill rules to ask."""
     seen: set[str] = set()
-    for start in _started(config):
-        found = (list(detector(logical_commands(CodeBlock(start.path, "sh", reading, start.line)))) for reading in start.readings) if detector else ()
-        first = next(filter(None, found), ())
+    if config.started is None:
+        config.started = tuple(_started(config))  # four rules ask
+    for start in config.started:
+        texts = [*start.readings, *(start.filled or ())]
+        as_written = start.readings[min(1, len(start.readings) - 1)]  # what is shown for a filled one: a variable can hold a key
+        found = ((at, list(detector(logical_commands(CodeBlock(start.path, "sh", reading, start.line))))) for at, reading in enumerate(texts)) if detector else ()
+        at, first = next(((at, hits) for at, hits in found if hits), (0, ()))
         if not first:
-            read = [(hook_texts.worst(config, reading, also), reading) for reading in start.readings]
-            said = min(((finding, reading) for finding, reading in read if finding is not None), key=lambda pair: SEVERITY_RANK[pair[0].severity], default=None)
-            if said is not None and (detector is not None or said[0].evidence != hook_texts.NOT_READ):  # a text not read is said by the older rules
-                finding, text = said
-                matched = start.matched(text)
+            read = [(hook_texts.worst(config, reading, also), reading, reading if at < len(start.readings) else as_written) for at, reading in enumerate(texts)]
+            if start.filled is None:
+                read.append((hook_texts.not_read(also), as_written, as_written))
+            kept = [one for one in read if one[0] is not None]
+            unread = [one for one in kept if one[0].evidence == hook_texts.NOT_READ] if detector is not None else []  # else the older rules say it
+            said = min((one for one in kept if one[0].evidence != hook_texts.NOT_READ), key=lambda one: SEVERITY_RANK[one[0].severity], default=unread[0] if unread else None)
+            if said is not None:
+                finding, judged, text = said
+                matched = start.matched(f"{judged}\0{start.whole}" if start.whole else judged)
                 if (key := fingerprint(rule_id, start.path, matched)) not in seen:
                     seen.add(key)
-                    yield _finding(rule_id, start.path, start.line, matched, f"{start.name}{f' ({hook_texts.NOT_READ})' if finding.severity == 'low' else ''}: {text}", finding.severity, finding.malicious_indicator)
+                    name = f"{start.name} ({hook_texts.NOT_READ})" if unread else start.name
+                    told = _finding(rule_id, start.path, start.line, matched, f"{name}: {text}", finding.severity, finding.malicious_indicator)
+                    full = _SEVERITY[rule_id]  # nobody knows what the rest does: it is judged in full
+                    yield replace(told, lowered_from=full) if unread and SEVERITY_RANK[full] < SEVERITY_RANK[told.severity] else told
             continue
-        for _path, _line, text in first:
-            matched = start.matched(text)
+        for _path, _line, hit in first:
+            matched = start.matched(f"{hit}\0{start.whole}" if start.whole else hit)
             key = fingerprint(rule_id, start.path, matched)
             if key in seen:
                 continue
             seen.add(key)
-            yield _finding(rule_id, start.path, start.line, matched, f"{start.name}: {text}")
+            yield _finding(rule_id, start.path, start.line, matched, f"{start.name}: {hit if at < len(start.readings) else as_written}")
 
 
 def _cfg_005(config: AgentConfig) -> Iterator[Finding]:

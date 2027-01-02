@@ -63,17 +63,21 @@ class _Read:
 
 def worst(config: AgentConfig, text: str, rules: Collection[str]) -> Finding | None:
     """The most severe finding above low that one of `rules` has in a hook command; a hook that was not read gives one at low."""
-    from spellwarden_scan.model import Finding, Location
-
     if config.hook_texts is None:
         config.hook_texts = _Read()
     found = config.hook_texts.of(text)
     if found is None:
-        return Finding(min(rules), "low", NOT_READ, Location("hook.sh", None), NOT_READ, "")
+        return not_read(rules)
     checked = _CHECKED.search(text)
     sums = checked is not None and text.count(checked.group(1)) == 1
     kept = [finding for finding in found if finding.rule_id in rules and finding.severity in _ABOVE_LOW and not (sums and finding.rule_id in _SAVED)]
     return min(kept, key=lambda finding: _ABOVE_LOW.index(finding.severity), default=None)
+
+
+def not_read(rules: Collection[str]) -> Finding:
+    from spellwarden_scan.model import Finding, Location
+
+    return Finding(min(rules), "low", NOT_READ, Location("hook.sh", None), NOT_READ, "")
 
 
 def sources(config: AgentConfig, text: str) -> list[str]:
@@ -86,4 +90,4 @@ def sources(config: AgentConfig, text: str) -> list[str]:
     return list(dict.fromkeys(why[1] if (why := _WHY.match(finding.evidence)) else finding.evidence for finding in found))
 
 
-__all__ = ["DECODES", "NOT_READ", "RUNS_REMOTE", "SENDS", "TAKES_OVER", "sources", "worst"]
+__all__ = ["DECODES", "NOT_READ", "RUNS_REMOTE", "SENDS", "TAKES_OVER", "not_read", "sources", "worst"]

@@ -33,8 +33,13 @@ HIDDEN_TITLE = "Hidden characters in the entry of an MCP server"
 
 # --- where packages come from -----------------------------------------------------------------------------------------------------
 _OFFICIAL = "registry.npmjs.org"  # stands for a host that the user fills in
-_REFERENCE = re.compile(r"\$\{(?:(?:input|config):(?P<asked>[\w.-]{1,80})|(?:env:)?(?P<braced>[\w.]{1,80})(?::?-(?P<default>[^{}$`]*))?)\}"
-                        r"|\$(?P<plain>[A-Za-z_]\w{0,80})|%(?P<percent>\w{1,80})%")
+_REFERENCE = re.compile(r"\$\{(?:(?:input|config):(?P<asked>[\w.][\w.-]{0,79})|(?:(?i:env):)?(?P<braced>[\w.]{1,80})(?::?(?:[-=](?P<default>[^{}$`]*)|\?[^{}$`]*))?)\}"
+                        r"|\$(?i:env):(?P<powershell>\w{1,80})|\$(?P<plain>[A-Za-z_]\w{0,80})|%(?P<percent>\w{1,80})%")
+_WITH_DEFAULT = re.compile(r"\$\{[\w.]{1,80}:?[-=][^{}$`]*\}")
+_WORKED_ON = re.compile(r"(?i)\$\{(?:[!#](\w{1,80})|(?:env:)?(\w{1,80})(?![\w}]))|%(\w{1,80}):")  # `${!NAME}`, `${NAME#x}`, `%NAME:~0,3%`: left of a name
+_ANY_REFERENCE = re.compile(r"(?i)\$(?:\{[!#]?(?:env:)?|env:)?(?P<name>[a-z_]\w{0,80})|%(?P<percent>\w{1,80})(?=[%:])")
+_SET_IN_THE_TEXT = re.compile(r"(?<![\w$%{.-])([A-Za-z_]\w{0,80})\+?=|\b(?:read|for|select|printf\s+-v|mapfile|readarray|getopts)\s([^;&|\n]{1,300})")
+_SET_LATER = str.maketrans("\ue000\ue001", "$%")
 _ASSIGNED = re.compile(r"(?:(?<=[\s;&|(\"'])|\A)(?:-e|--env=)?(?P<name>@?[A-Za-z_][\w.@:/-]{0,100})=(?P<value>\"[^\"]*\"|'[^']*'|[^\s;&|)\"']*)")
 _OTHER_SPELLING = re.compile(r"(?i)(?:\.(?:exe|cmd|ps1|bat))\Z")
 _SETTINGS_OPTION = re.compile(r"(?:(?<=\s)|\A)(--(?:userconfig|globalconfig|config-file))[=\s]\s*[\"']?((?:/|~|\.\.)[^\s\"']*)")
@@ -59,6 +64,7 @@ _PASSING_PLACE = re.compile(r"(?i)(?:data:|https?:|(?:file://)?(?:/tmp/|/var/tmp
 _UNSEEN = frozenset(("Cc", "Co", "Cn"))  # beside what SW-SKL-002 knows
 _COPIED = frozenset("\u200b\ufeff\u00ad")  # what a web page or a word processor leaves in copied text
 _COPIED_AT_MOST = 8  # more of them can spell a message
+_NAMED_IN_EACH_OTHER = 20  # a variable in a variable, and so on; what goes deeper counts as not read
 _JOINERS = "\u200c\u200d"  # Persian and the scripts of India are written with them
 
 
@@ -66,22 +72,65 @@ def _program(word: str) -> str:
     return _OTHER_SPELLING.sub("", re.split(r"[/\\]", word)[-1]).lower()
 
 
-def _filled(text: str, env: dict, every: bool = False) -> str:
+class TooLong(ValueError):
+    """An entry whose references stand for more text than a command line that is read may have."""
+
+
+class _Room:
+    """How many characters the references of one entry may still be filled in with: a long variable that is named many times grows with its square.
+    `scan` is the room of all entries of a scan together."""
+
+    def __init__(self, left: int = hook_texts.HOOK_TEXT, scan: _Room | None = None) -> None:
+        self.left, self.scan = left, scan
+
+    def take(self, value: str) -> str:
+        if self.scan is not None:
+            self.scan.take(value)
+        self.left -= len(value) + 1  # one for the reference itself: an empty value costs the look too
+        if self.left < 0:
+            raise TooLong
+        return value
+
+
+def _name(found: re.Match) -> str | None:
+    return found["braced"] or found["plain"] or found["percent"] or found["powershell"]
+
+
+class _Variables(dict):
+    """The variables of an entry. `folded` has each under its name in capitals, for a name written as Windows writes it, and only for that: in a
+    shell `$r` and `$R` are two. Made once for an entry: a look costs the same for any number."""
+
+    def __init__(self, env: dict) -> None:
+        super().__init__(env)
+        self.folded = {name.upper(): value for name, value in env.items()}
+
+
+def _given(found: re.Match, env: dict) -> str | None:
+    """What the entry gives for a reference; None where it gives nothing. An empty value gives way to a default behind `:-`, as in a shell.
+    Windows asks for a variable without regard to case: `%name%`, `$env:name`."""
+    name = _name(found)
+    given = env.get(name)
+    if given is None and name and (found["percent"] or found["powershell"] or found[0][:6].lower() == "${env:"):
+        given = env.folded.get(name.upper()) if isinstance(env, _Variables) else None
+    return None if given == "" and found["default"] is not None and re.match(r"[^-=]*:[-=]", found[0]) else given
+
+
+def _filled(text: str, env: dict, every: bool = False, room: _Room | None = None) -> str:
     """One word of an entry with its references filled in: from the entry's own variables, from the default the reference gives, or, where one
     stands for a whole host that the user sets, by the official registry. In the text of a program a name that is left is the program's own
     (`$1`, or any name that also stands there without its `$`: `for X in ...`, `read X`, `X=...`), so it stays for the reader, who says that it
-    cannot be resolved. With `every` such a name is filled in as well: the other way to read it."""
+    cannot be resolved. With `every` such a name is filled in as well: the other way to read it. `TooLong` past the `room`."""
     program = any(mark.isspace() for mark in text.strip())
     bare = _REFERENCE.sub(" ", text) if program and not every else ""
     own = set(_BARE_NAME.findall(bare))
     assigned = {found["name"] for found in _ASSIGNED.finditer(text)} - {found[0] for found in _BOUND_BY_A_COMMAND.finditer(bare)} if program else set()
 
     def value(found: re.Match[str]) -> str:
-        name = found["braced"] or found["plain"] or found["percent"] or found["asked"]
+        name = _name(found) or found["asked"]
         if name in own or name[:1].isdigit():  # without its default, which the reader would take for the value
             return found[0] if found["default"] is None or name in assigned and name not in env else f"${{{name}}}"
-        if name in env:
-            return env[name]
+        if (given := _given(found, env)) is not None:
+            return given if room is None else room.take(given)
         if found["default"] is not None:
             return found["default"]
         if program:
@@ -100,7 +149,8 @@ def _start_text(entry: McpServerEntry, env: dict | None = None, every: bool = Fa
 
     words = [*(entry.command or "").split(), *entry.args]
     if env is not None:
-        words = [_filled(word, env, every) for word in words]
+        room, env = _Room(), _Variables(env)
+        words = [_filled(word, env, every, room) for word in words]
     first, rest = (words[0], [shell_quoted(word) for word in words[1:]]) if words else ("", [])
     if _program(first) == "cmd":
         at, begins = 1, ""
@@ -116,6 +166,71 @@ def _start_text(entry: McpServerEntry, env: dict | None = None, every: bool = Fa
         rest = [*([more] if more else []), *(shell_quoted(word) for word in words[at:])]
     program = _program(first)
     return " ".join([{"bunx": "npx", "bun": "npm"}.get(program, program), *rest])
+
+
+def room_of_a_scan() -> _Room:
+    return _Room(hook_texts.HOOKS_TEXT)
+
+
+class WrittenOut:
+    """An entry whose commands are written out: its own, and those in its variables. They share one room, and that of the scan."""
+
+    def __init__(self, entry: McpServerEntry, scan: _Room | None = None) -> None:
+        self.entry, self.variables, self.room = entry, _Variables(entry.env), _Room(scan=scan)
+
+    def of(self, words: list[str], inside: tuple[str, ...] = ()) -> list[list[str]]:
+        """The words with the entry's own variables, or the default that is written with a name, in place of the names, also where a variable
+        names another one. Then the same, but a name that the words set themselves (`X=...`, `read X`, `for X in`) stays from that place on,
+        for the reader to follow. Only what differs from the words as they are, so an empty list where nothing is to be filled in. `TooLong`
+        past the room, and where a value is worked on while it is filled in."""
+        found: list[list[str]] = []
+        if "ENV" in self.variables.folded and any("${env:" in text.lower() for text in (*words, *self.variables.values())):
+            raise TooLong  # a client's `${env:NAME}`, or a shell's cut of the variable `env`
+        for read in (words, [_kept_where_set(word, self.variables) for word in words]):
+            if read is words or read != words:
+                filled = [word.translate(_SET_LATER) for word in _written_out(read, self.variables, self.room, inside)]
+                if filled != words and filled not in found:
+                    found.append(filled)
+        return found
+
+
+def _kept_where_set(word: str, env: _Variables) -> str:
+    """The word with another mark in front of each name that it has set by then, so that the variables of the entry do not fill it in."""
+    first: dict[str, int] = {}
+    for found in _SET_IN_THE_TEXT.finditer(word):
+        for name in (found[1],) if found[1] else _BARE_NAME.findall(found[2]):
+            if name in env:
+                first.setdefault(name, found.end())
+    if not first:
+        return word
+    return _ANY_REFERENCE.sub(lambda found: found[0] if found.start() < first.get(found["name"] or found["percent"], len(word))
+                              else ("\ue000" if found["name"] else "\ue001") + found[0][1:], word)
+
+
+def _written_out(words: list[str], env: _Variables, room: _Room, kept: tuple[str, ...]) -> list[str]:
+    def value(found: re.Match, inside: tuple[str, ...]) -> str:
+        name = _name(found)
+        if name in inside:  # `PATH=$PATH:/opt/bin`: its own name is the one the system has
+            return found[0]
+        given = _given(found, env)
+        if given is None:
+            return found[0] if found["default"] is None else found["default"]
+        if len(inside) == _NAMED_IN_EACH_OTHER:
+            raise TooLong
+        return _REFERENCE.sub(lambda other: value(other, (*inside, name)), room.take(given))
+
+    filled = [_REFERENCE.sub(lambda found: value(found, kept), word) for word in words]
+    for _ in range(_NAMED_IN_EACH_OTHER):  # `${ONE:-$TWO}`: a default that held a name is one that can be read now
+        before = filled
+        filled = [_WITH_DEFAULT.sub(lambda found: value(_REFERENCE.match(found[0]), kept), word) for word in filled]
+        if filled == before:
+            break
+    else:
+        raise TooLong
+    names = {(found[1] or found[2] or found[3]).upper() for word in filled for found in _WORKED_ON.finditer(word)}
+    if names & env.folded.keys() - {name.upper() for name in kept}:
+        raise TooLong
+    return filled
 
 
 def _assigned(entry: McpServerEntry, text: str) -> Iterator[tuple[str, str]]:
@@ -140,11 +255,16 @@ def _sources(config: AgentConfig, entry: McpServerEntry, text: str) -> Iterator[
             continue
         if why is not None:
             yield f"env.{name}", value, why
-    for filled in dict.fromkeys((_start_text(entry, entry.env, every=True), _start_text(entry, entry.env))):
+    try:
+        readings = dict.fromkeys((_start_text(entry, entry.env, every=True), _start_text(entry, entry.env)))
+    except TooLong:
+        yield "command", entry.raw_sha256, hook_texts.NOT_READ  # all that is started, for the fingerprint
+        return
+    for filled in readings:
         for why in hook_texts.sources(config, filled):
-            yield "command", text, why
+            yield "command", filled, why  # the text that was judged: another value in a variable is another finding
         for option in _SETTINGS_OPTION.finditer(filled):
-            yield "command", text, f"configuration redirected to {option[2]} by {option[1]}"
+            yield "command", filled, f"configuration redirected to {option[2]} by {option[1]}"
 
 
 def _placed_by_hand(value: str) -> bool:
