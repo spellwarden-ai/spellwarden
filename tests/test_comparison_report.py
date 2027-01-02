@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from spellwarden_scan import __version__
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "comparison_report.py"
 if not SCRIPT.exists() or not (ROOT / "benchmarks" / "comparison.json").exists():
@@ -13,10 +15,20 @@ if not SCRIPT.exists() or not (ROOT / "benchmarks" / "comparison.json").exists()
 spec = importlib.util.spec_from_file_location("comparison_report", SCRIPT)
 script = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(script)
-SETS = json.loads(script.DATA.read_text(encoding="utf-8"))["none"]
+DATA = json.loads(script.DATA.read_text(encoding="utf-8"))
+SETS, WITH_A_MODEL, TESTED = DATA["none"], DATA["claude"], DATA["tested"]
 
 
-def test_the_chart_and_the_tables_are_what_the_script_writes():
+def test_the_pages_show_the_newest_release():
+    """The README always shows the figures of the release it comes with. A new version fails here until the test sets are counted again with it."""
+    assert TESTED["ours"] == __version__, f"benchmarks/comparison.json is of {TESTED['ours']}: count again with {__version__}"
+    for page, line in (("README.md", script.readme_line(TESTED)), ("docs/test-report.md", script.tested_line(TESTED))):
+        text = (ROOT / page).read_text(encoding="utf-8")
+        assert f"Spellwarden {__version__}" in text and line in text
+        assert not [found for found in re.findall(r"^\| Spellwarden (\d+\.\d+\.\d+)", text, re.M) if found != __version__]
+
+
+def test_the_tables_are_what_the_script_writes():
     for path, text in script.texts().items():
         assert path.read_text(encoding="utf-8").replace("\r\n", "\n") == text, path.name
 
@@ -25,7 +37,7 @@ def test_the_two_short_tables_hold_the_values_and_no_page_has_a_picture():
     readme, report = ((ROOT / page).read_text(encoding="utf-8") for page in ("README.md", "docs/test-report.md"))
     rows = [line.replace("**", "") for line in readme.split("<!-- table readme -->\n")[1].split("\n\n")[0].splitlines()[2:]]
     for row, line in zip(script.shown(SETS["msb-test"]), rows, strict=True):
-        assert line.startswith(f"| {script.NAMES[row[0]]} |")
+        assert line.startswith(f"| {script.scanner(row[0], TESTED)} |")
         assert line.endswith(f"| {script.gap(row, SETS['msb-test']):.1f} | {script.right(row):.1f}% |")
     for page in (readme, report):                         # no pictures in either page (owner, 30 December 2026): they were unreadable
         assert "<picture" not in page and "<img" not in page and "![" not in page       # on a light page of a dark system
@@ -57,16 +69,6 @@ def test_the_default_is_first_on_both_measures_against_every_level_of_the_others
     assert f"No level of either is higher than {max(map(script.right, others)):.1f}%" in report
 
 
-def test_a_bar_of_the_chart_starts_at_0_and_is_as_long_as_its_value():
-    """No cut or stretched scale: 100 is 520 wide for both measures. The set where another scanner leads is named in the picture."""
-    for path in script.CHARTS.values():
-        text, one = path.read_text(encoding="utf-8"), SETS["msb-test"]
-        bars = [(float(x), float(long)) for x, long in re.findall(r'<path d="M(\d+) [\d.]+h([\d.]+)a4', text)]
-        values = [*(script.gap(row, one) for row in script.shown(one)), *map(script.right, script.shown(one))]
-        assert len(bars) == 6 and all(x == 262 and abs(long + 4 - 5.2 * value) < 0.1 for (x, long), value in zip(bars, values, strict=True))
-        assert "NVIDIA SkillSpector leads with 43.0 to 39.0" in text
-
-
 @pytest.mark.parametrize("page", ["README.md", "docs/test-report.md"])
 def test_the_levels_to_choose_from_have_their_measured_shares(page):
     text, one = (ROOT / page).read_text(encoding="utf-8").replace("**", ""), SETS["msb-test"]
@@ -81,7 +83,7 @@ def test_the_report_names_the_points_of_the_verdict_with_a_model_and_of_the_best
     may not lead with it."""
     text = (ROOT / "docs" / "test-report.md").read_text(encoding="utf-8")
     said = text.split("## With a model")[1].split("<!-- table")[0]
-    for one in json.loads(script.DATA.read_text(encoding="utf-8"))["claude"].values():
+    for one in WITH_A_MODEL.values():
         ours = next(row for row in one["rows"] if row[2] == "verdict look+ with the model")
         for row in (ours, script.best("skillspector", one), script.best("cisco", one)):
             assert f"{script.gap(row, one):.1f}" in said
@@ -89,12 +91,12 @@ def test_the_report_names_the_points_of_the_verdict_with_a_model_and_of_the_best
 
 
 def test_only_the_two_sets_that_may_be_published_are_in_the_totals():
-    for sets in json.loads(script.DATA.read_text(encoding="utf-8")).values():
+    for sets in (SETS, WITH_A_MODEL):
         assert set(sets) == {"msb-test", "held-out"}
 
 
 def test_the_readme_says_of_the_model_what_the_totals_say():
-    one, own = (json.loads(script.DATA.read_text(encoding="utf-8"))["claude"][name] for name in ("msb-test", "held-out"))
+    one, own = (WITH_A_MODEL[name] for name in ("msb-test", "held-out"))
     cost = {name: row["tokens_millions"] for name, row in json.loads(script.COST.read_text(encoding="utf-8")).items() if name != "about"}
     said = (ROOT / "README.md").read_text(encoding="utf-8").split("### With an AI model")[1].split("\n## ")[0]
     ours, nvidia, _ = script.shown_with_a_model(one)

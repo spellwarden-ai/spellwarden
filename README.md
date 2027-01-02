@@ -48,27 +48,32 @@ Medium findings about MCP servers and agent settings are shown and do not fail t
 | `--fail-on` | Malicious skills stopped | Harmless skills stopped |
 |---|---|---|
 | `high`, the default until 1.49.0 | 11.4% | 5.5% |
-| **`recommended`, the default** | **54.6%** | **7.2%** |
-| `medium` | 57.6% | 17.1% |
+| **`recommended`, the default** | **54.9%** | **7.2%** |
+| `medium` | 57.7% | 17.1% |
 
 Expect a few findings to read the first time: 13 in 100 ordinary public skills fail at this level. Fix the line, or accept it once with a reason and an end date: `spellwarden baseline add`. To go back to the old level, set `fail-on: high`. [All levels](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/commands/README.md#what-fails-a-scan)
 
 ## How it compares
 
-We ran the three free scanners on the same public test set. First by their rules alone, on 665 malicious and 545 harmless skills:
+We ran the three free scanners on the same public test set, again for each release.
+
+<!-- tested -->
+Tested on 2 January 2027, with the newest release of each.
+
+First by their rules alone, on 665 malicious and 545 harmless skills:
 
 <!-- table readme -->
 | Scanner | Malicious skills found | Harmless skills flagged | Points apart | Alarms that are right |
 |---|---|---|---|---|
-| Spellwarden | 54.6% | 7.2% | **47.4** | **90.3%** |
-| NVIDIA SkillSpector | 80.6% | 39.1% | 41.5 | 71.6% |
-| Cisco skill-scanner | 31.0% | 5.5% | 25.5 | 87.3% |
+| Spellwarden 2.4.0 | 54.9% | 7.2% | **47.7** | **90.3%** |
+| NVIDIA SkillSpector 2.14.0 | 80.6% | 39.1% | 41.5 | 71.6% |
+| Cisco skill-scanner 2.3.4 | 31.0% | 5.5% | 25.5 | 87.3% |
 
 **Points apart:** the share of malicious skills found less the share of harmless ones flagged; 100 is perfect. **Alarms that are right:** the share of the flagged skills that is malicious. Spellwarden is at its default level, the others at the level that did best for each.
 
 - **Spellwarden's default is first on both measures**, narrowly over NVIDIA SkillSpector on the first and over Cisco on the second.
 - **NVIDIA SkillSpector finds more** and raises over five times as many false alarms: 213 to 39.
-- **On our own small set NVIDIA SkillSpector leads**, 43.0 to 39.0, with 53 malicious skills too few to decide.
+- **On our own small set NVIDIA SkillSpector leads**, 42.6 to 38.9, with 53 malicious skills too few to decide.
 
 ### With an AI model
 
@@ -77,15 +82,15 @@ With `--analyze` a model reads each skill too. **It only adds to what the rules 
 <!-- table readme model -->
 | Scanner | Malicious skills found | Harmless skills flagged | Points apart | Tokens used |
 |---|---|---|---|---|
-| Spellwarden | 97.4% | 9.5% | 87.9 | 3.9 million |
-| NVIDIA SkillSpector | 88.4% | 6.5% | 81.9 | 24.9 million |
-| Cisco skill-scanner | 96.8% | 9.5% | 87.3 | 4.0 million |
+| Spellwarden 2.4.0 | 97.4% | 9.5% | 87.9 | 3.9 million |
+| NVIDIA SkillSpector 2.14.0 | 88.4% | 6.5% | 81.9 | 24.9 million |
+| Cisco skill-scanner 2.3.4 | 96.8% | 9.5% | 87.3 | 4.0 million |
 
 - **With a model we point out 151 of the 155 malicious skills.** Our rules alone stop 76 of them.
 - **NVIDIA SkillSpector used over six times our tokens**, for a result no better here. Cisco skill-scanner is as frugal as we are.
 - **On points none is clearly ahead**, and both others lead on our own small set. The model changes the verdict, not what fails a build: [the details](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md#with-a-model).
 
-We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level of all three, what speaks against our figures, and how to repeat the test. See also [Spellwarden and NVIDIA SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
+We make Spellwarden, so check us: [the test report](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/test-report.md) has every level, what speaks against our figures, and how to repeat the test. See also [Spellwarden and NVIDIA SkillSpector](https://github.com/spellwarden-ai/spellwarden/blob/main/docs/compared-with-skillspector.md).
 
 ## What it reads
 

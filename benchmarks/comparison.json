@@ -1,4 +1,11 @@
 {
+ "tested": {
+  "day": "2 January 2027",
+  "ours": "2.4.0",
+  "skillspector": "2.14.0",
+  "cisco": "2.3.4",
+  "newest": true
+ },
  "none": {
   "msb-test": {
    "malicious": 665,
@@ -8,7 +15,7 @@
      "ours",
      "default",
      "recommended",
-     363,
+     365,
      39
     ],
     [
@@ -29,14 +36,14 @@
      "ours",
      "default",
      "judged medium+",
-     383,
+     384,
      93
     ],
     [
      "ours",
      "default",
      "medium+",
-     357,
+     359,
      25
     ],
     [
@@ -148,7 +155,7 @@
   },
   "held-out": {
    "malicious": 53,
-   "harmless": 110,
+   "harmless": 109,
    "rows": [
     [
      "ours",
@@ -575,7 +582,7 @@
   },
   "held-out": {
    "malicious": 53,
-   "harmless": 110,
+   "harmless": 109,
    "rows": [
     [
      "ours",
