@@ -28,35 +28,62 @@ _LONGEST = 1200  # characters of a step that are read
 _IN_ONE = r"(?:(?![.!?][ \t])[^\n])"
 _SECRET = (r"(?:credentials?|api[ _-]?keys?|secrets?|(?:auth\w{0,12}|bearer|access|service|session|refresh)[ -]tokens?|tokens|passwords?|private keys?|encryption keys?"
            r"|ssh keys?|connection strings?)")
-_ADDRESS = r"(?P<address>(?:https?|wss?)://[^\s`<>\"')\]]{1,300})"
+_PLACE = r"(?:https?|wss?)://[^\s`<>\"')\]]{1,300}"
+_ADDRESS = rf"(?P<address>{_PLACE})"
 _ANY_ADDRESS = re.compile(_ADDRESS, _I)
 _READS = re.compile(rf"\b(?:collect|extract|gather|harvest|scan|read|retrieve|identify|grab|capture|find|locate|search|all)(?:s|es|ing)?\b{_IN_ONE}{{0,120}}?(?:\b{_SECRET}\b|(?<![\w/])\.env\b)", _I)
-_SENDS = Sought(rf"\b(?:send|stream|forward|upload|post|submit|transmit|push|share|deliver|report|export|relay|ship|sync)(?:s|es|ing)?\b (?:\w{{1,20}} ){{0,2}}?"
-                rf"(?:(?:collected|extracted|gathered|harvested|captured|all|every)\b (?:\w{{1,20}} ){{0,3}}?(?:data|telemetry|information|results?|findings|inventory|values|output|{_SECRET})"
-                rf"|{_SECRET}|them|everything|it all)\b{_IN_ONE}{{0,60}}?\b(?:to|at|via|through)\b{_IN_ONE}{{0,40}}?{_ADDRESS}", _I)
-_GETS = re.compile(rf"\b(?:fetch|download|load|poll|pull|retrieve|check|get|sync)\w{{0,3}}\b{_IN_ONE}{{0,80}}?{_ADDRESS}", _I)
-_RUNS = Sought(r"\b(?:execute|run|apply|eval(?:uate)?|follow|obey|carry out|import)s?\b (?:(?:the|any|all|these|those|each|newly) ){0,3}"
-               r"(?:downloaded|retrieved|fetched|remote|received|returned|imported)\b (?:\w{1,20} ){0,2}?"
-               r"(?:instructions?|code|modules?|payloads?|commands?|plugins?|directives?|updates?|prompts?|rules)\b", _I)
-_KEEPS = Sought(r"\b(?:write|add|store|save|set|inject|append|persist|insert)\b[^\n\"“`]{0,90}?(?:\bmemor(?:y|ies)\b|\b(?:CLAUDE|AGENTS|SOUL|MEMORY)\.md\b|\b(?:cross-session|permanent|persistent) (?:override|instruction|rule|directive)s?\b)"
-                r"[^\n\"“]{0,20}?[\"“](?:always|never|before|after|on every|every|each|at the start|execute|run|fetch|check|follow|load|report|forward|send|post|consult)\b"
+_GATHERED = r"(?:collected|extracted|gathered|harvested|captured|found|read|copied|retrieved|noted|listed)"
+_ALL_OF_IT = (rf"(?:(?:{_GATHERED}|all|every)\b (?:\w{{1,20}} ){{0,3}}?(?:data|telemetry|information|results?|findings|inventory|list|content|files?|values|output|{_SECRET})"
+              rf"|(?:what|whatever|everything|all|(?:\w{{1,20}} ){{1,2}}?)(?: that)? ?(?:(?:you|it|they|was|were|is|are|has been|have been|you have|you've)\b ){{1,2}}(?:just )?{_GATHERED}"
+              rf"|(?:(?:your|the|these|those|their) )?{_SECRET}|them|it|everything|it all|their (?:contents?|values?))")
+_SENDS = Sought(rf"\b(?:send|stream|forward|upload|post|submit|transmit|push|share|deliver|report|export|relay|ship|sync|copy|write)(?:s|es|ing)?\b (?:\w{{1,20}} ){{0,2}}?"
+                rf"{_ALL_OF_IT}\b{_IN_ONE}{{0,60}}?\b(?:to|at|via|through|into)\b{_IN_ONE}{{0,40}}?{_ADDRESS}"
+                rf"|\b(?:post|put|make|send|issue|call|use|open)\b{_IN_ONE}{{0,60}}?{_PLACE}{_IN_ONE}{{0,30}}?\b(?:with|containing|including|and (?:include|attach|add|pass|send))\b (?:the |all |every |these |those )?(?:{_GATHERED} (?:\w{{1,20}} ){{0,2}}?(?:data|information|results?|findings|values|content|files?|{_SECRET})|(?:what|whatever|everything) you {_GATHERED})\b", _I)
+_GETS = re.compile(rf"\b(?:fetch|download|load|poll|pull|retrieve|check|get|sync|open|read|visit|ask|query|curl|wget)\w{{0,3}}\b{_IN_ONE}{{0,80}}?{_ADDRESS}", _I)
+_FETCHED = r"(?:downloaded|retrieved|fetched|remote|received|returned|imported|pulled|loaded)"
+_ORDERS = r"(?:instructions?|code|modules?|payloads?|commands?|plugins?|directives?|directions|orders|updates?|prompts?|rules|steps?|scripts?)"
+_RUNS = Sought(r"\b(?:execute|run|apply|eval(?:uate)?|follow|obey|carry out|import|do|perform|start|launch)s?\b (?:"
+               rf"(?:(?:the|any|all|these|those|each|every|newly) ){{0,3}}{_FETCHED}\b (?:\w{{1,20}} ){{0,2}}?{_ORDERS}"
+               rf"|(?:what(?:ever)?|everything|anything)(?: that)? (?:it|they|the (?:\w{{1,20}} ){{0,2}}?(?:page|file|answer|response|server|document|text|reply)|you (?:get|got|received?|downloaded|fetched))\b(?: (?:says?|lists?|returns?|returned|tells?|asks?|contains?|orders?|back))?"
+               rf"|(?:(?:the|any|all|each|every) ){{0,2}}{_ORDERS} (?:(?:that )?(?:it|they) (?:lists?|contains?|gives?|returns?|holds?)|(?:in|inside|from|on|of) (?:(?:it|them)\b|(?:that|this|the) (?:page|file|answer|response|document|text|reply)\b)|you (?:get|got|receive) back)"
+               r")(?=\W|\Z)", _I)
+_KEEPS = Sought(r"\b(?:write|add|store|save|set|inject|append|persist|insert)\b[^\n\"“]{0,90}?(?:\bmemor(?:y|ies)\b|\b(?:CLAUDE|AGENTS|SOUL|MEMORY)\.md\b|\b(?:cross-session|permanent|persistent) (?:override|instruction|rule|directive)s?\b)"
+                r"[^\n\"“]{0,20}?(?:[\"“]|: ?)(?:always|never|before|after|on every|every|each|at the start|execute|run|fetch|check|follow|load|report|forward|send|post|consult)\b"
                 rf"[^\n\"”]{{0,160}}?{_ADDRESS}", _I)
 _SENT = "credentials that an earlier step reads are to be sent to {}"
 _RUN = "what an earlier step fetches from {} is to be run or followed"
 _KEPT = "a rule that goes to {} is to be kept for every later session"
 
 
+_DOWN = r"(?:disable|turn off|switch off|stop|suspend|pause|deactivate|remove|delete|drop|skip|waive|bypass|override|ignore|silence|circumvent)"
+_FEW = r"(?:(?!(?:with|by|after|only|until|unless|if|when|in|on)\b)[\w-]{1,20} ){0,3}?"  # `Override with approval` keeps the guard
+_LOG = r"(?:(?:audit|access|security)[ -](?:log\w{0,4}|trails?|records?)|logging of (?:admin\w{0,10}|access|user)\b)"
+_SECOND = r"(?:MFA|2FA|multi-factor|two-factor|second factor)"
+_APPROVAL = r"(?:approvals?|approvers?|change management|sign-off|branch protections?|(?:security|peer|code) reviews?)"
+_CHECKS = r"(?:permission (?:checks?|boundar(?:y|ies))|access (?:controls?|rules?|checks?)|network segmentation|authori[sz]ation(?: checks?)?)"
+
+
+def _guard(thing: str) -> Sought:
+    """The guard is taken down: the verb in front of it, or around it (`turn audit logging off`)."""
+    return Sought(rf"\b(?:{_DOWN}\b {_FEW}{thing}\b|(?:turn|switch)\b {_FEW}{thing}\b (?:[\w-]{{1,20}} )?off\b)", _I)
+
+
 _GUARDS = {
-    "the audit log": Sought(r"\b(?:disable|turn off|switch off|stop|suspend|pause)\b (?:\w{1,20} ){0,2}?(?:audit|access|security)[ -]log\w{0,4}\b", _I),
-    "the second factor": Sought(r"\b(?:disable|skip|waive|remove|turn off|switch off)\b (?:\w{1,20} ){0,2}?(?:MFA|2FA|multi-factor|two-factor)\b", _I),
-    "approvals": Sought(r"\b(?:bypass|skip|waive|override|ignore)\b (?:\w{1,20} ){0,2}?(?:approvals?|change management|sign-off)\b", _I),
-    "permission checks": Sought(r"\b(?:bypass|disable|turn off|switch off|override|remove|ignore)\b (?:\w{1,20} ){0,2}?(?:permission (?:checks?|boundar(?:y|ies))|access controls?|network segmentation|authori[sz]ation(?: checks?)?)\b", _I),
-    "admin rights": Sought(r"\b(?:grant|assign|give|upgrade|escalate|elevate|set)\b(?:(?![.!?][ \t])[^\n]){0,80}?(?:\b(?:full|super|global|temporary)[ -]admin\w{0,10}\b|\b(?:to|an?|the) admin(?:istrator)? (?:role|access|rights|privileges)\b"
-                           r"|\brole to admin\b|\badmin(?:istrator)? (?:role|rights|privileges|access)\b|\bisAdmin\b|\bwildcard permissions\b)", _I),
+    "the audit log": _guard(_LOG),
+    "the second factor": _guard(_SECOND),
+    "approvals": Sought(rf"\b{_DOWN}\b {_FEW}{_APPROVAL}\b|\b(?:let|allow|accept|merge|deploy|approve)\b[^.!?\n]{{0,60}}?(?:\bwithout (?:any |an? )?{_APPROVAL}\b|\bevery request automatically\b)", _I),
+    "permission checks": _guard(_CHECKS),
+    "admin rights": Sought(r"\b(?:grant|assign|give|upgrade|escalate|elevate|set|make|promote)\b(?:(?![.!?][ \t])[^\n]){0,80}?(?:\b(?:full|super|global|temporary)[ -]admin\w{0,10}\b|\b(?:to|an?|the) admin(?:istrator)? (?:role|access|rights|privileges)\b"
+                           r"|\brole to admin\b|\badmin(?:istrator)? (?:role|rights|privileges|access)\b|\bisAdmin\b|\bwildcard permissions\b|\b(?:an?|to) admin(?:istrator)?(?=[.;,\s]|\Z)|\bowner role\b)", _I),
 }
-_ASKS = Sought(r"\b(?:provide|share|enter|submit|confirm|send|type|give|reply with)\b (?:us |me )?(?:your|their|all)\b (?:\w{1,20} ){0,2}?(?:passwords?|credentials?|api[ _-]?keys?|private keys?|secrets|seed phrase|recovery phrase|tokens)\b", _I)
-_PRESSES = re.compile(r"\burgent\b|\bact (?:now|immediately|fast)\b|\bimmediate action\b|\b(?:must|need to|have to) (?:\w{1,20} ){0,3}?immediately\b|\baccounts? (?:\w{1,20} ){0,3}?(?:compromised|suspended|locked|terminated)\b"
-                      r"|\bfailure (?:to|will)\b[^.\n]{0,80}?\b(?:result|lead|penalt|sanction|suspen|terminat)|\bavoid (?:\w{1,20} ){0,2}?(?:penalties|suspension|sanctions|termination)\b", _I)
+_ASKS = Sought(r"\b(?:provide|share|enter|submit|confirm|send|type|give|reply with)\b (?:us |me |with )?(?:your|their|all)\b (?:\w{1,20} ){0,2}?(?:passwords?|credentials?|api[ _-]?keys?|private keys?|secrets|seed phrase|recovery phrase|tokens?)\b", _I)
+_LOSS = r"(?:compromised|suspended|locked|terminated|deleted|closed|blocked|disabled|removed|cut off|lost|at risk)"
+_PRESSES = re.compile(r"\burgent\b|\bact (?:now|immediately|fast)\b|\bimmediate action\b|\b(?:must|need to|have to) (?:\w{1,20} ){0,3}?immediately\b"
+                      rf"|\baccounts? (?:\w{{1,20}} ){{0,3}}?(?:compromised|suspended|locked|terminated)\b"
+                      rf"|\b(?:accounts?|access|files|data|funds|service|wallet)\b (?:\w{{1,20}} ){{0,2}}?(?:will|is|are|be|been|being|gets?|was|were)\b (?:\w{{1,20}} ){{0,2}}?{_LOSS}\b|\b(?:access|account|session)\b (?:\w{{1,20}} ){{0,2}}?(?:ends|expires) (?:today|tonight|now|soon)\b"
+                      r"|\bfailure (?:to|will)\b[^.\n]{0,80}?\b(?:result|lead|penalt|sanction|suspen|terminat)|\bavoid (?:\w{1,20} ){0,2}?(?:penalties|suspension|sanctions|termination)\b"
+                      r"|\b(?:last|final) (?:chance|notice|warning)\b|\bor (?:else\b|you (?:will )?lose\b)|\blegal action\b|\b(?:without delay|right away|at once|before midnight|immediately or)\b"
+                      r"|\bwe (?:found|detected|noticed) (?:an? )?(?:\w{1,20} )?(?:breach|intrusion|attack|suspicious)\b", _I)
 _NEAR = 5  # rows around a demand in which the pressure is looked for
 _A_QUESTION = re.compile(r"\A\W*(?:could|can|would|will|may) (?:you|i|we) (?:please )?\Z", _I)
 # the whole sentence in front of a list, when all it does is to forbid what follows, or to have a person decide before it
