@@ -36,6 +36,7 @@ _BEHIND = {order: re.compile(_AFTER % order.pattern.replace(r"\b", ""), _I) for 
 _NO_STEPS = frozenset({"license", "licence", "notice", "version", "copying", "authors", "codeowners", "changelog", "contributors", "patents"})
 _SHELL = ("bash", "bash", "")
 _CONTINUED = re.compile(r"(?<!\\)(?:\\\\)*\\[ \t\r]*$")
+_MOST_APART = 10_000  # rows that are a source of their own; it bounds the memory, the time is the deadline's
 _MOST_ROWS = 200  # rows of one command
 _TAIL = 200  # characters at the end of a row in which its backslash is looked for
 _NEAR = 160  # characters in front of a name and behind it in which the order stands
@@ -46,6 +47,8 @@ _LEADS = re.compile(r"(?:(?:please|then|now|first|next|finally|and|after that|[A
 _CAPITAL = re.compile(r"[A-Z][\w'’-]*(?=[ \t:,.]|$)")  # a shell would look for a program named `Then`
 _APOSTROPHE = re.compile(r"(?<=[A-Za-z])'(?=(?:t|s|re|ve|ll|d|m)\b)")
 _SIGNS = re.compile(r"[;|&`$<>=\\]")
+_SIMPLE = re.compile(r"[\w \t./,:;@%+=~#\n-]*")
+_OPENS = re.compile(r"[ \t]*(?:if|for|while|until|case|select|function|do|then|else|elif|coproc|time)\b|[\s\S]*[;\n][ \t]*(?:if|for|while|until|case|select|function|do|then|else|elif)\b")
 _MARKUP = re.compile(r"<!--|-->|</?([a-zA-Z][\w:-]{0,40})[^<>]{0,500}>|<![a-zA-Z][^<>]{0,500}>")  # what stands in a comment stays: an agent reads the file as it is written
 _INLINE = frozenset({"a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd", "label", "mark", "q", "s", "samp", "small", "span",
                      "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr"})  # every other tag ends a command, one that nobody knows too
@@ -115,7 +118,18 @@ def _says_so(text: str) -> bool:
 
 def sources(unit: TextFile, package: Package) -> list[Source]:
     """The readings of a file that somebody orders to be run (see above), each with its rows where they were; none for another file."""
-    from spellwarden_scan.rules import textmap  # imported here: it reads this module
+    from spellwarden_scan.rules import textmap, textparse  # imported here: textmap reads this module
+
+    def stands_alone(text: str) -> bool:
+        """Whether the rows behind `text` are read the same with it and without it: nothing is left open, and the grammar reads it without an error."""
+        if not textmap._closed(text) or _CONTINUED.search(text[-_TAIL:]) is not None or len(text) > textmap.LINE_MAX:
+            return False
+        if _SIMPLE.fullmatch(text) is not None and _OPENS.match(text) is None:
+            return True
+        try:
+            return not textparse.parse("bash", text, unit.path, meter).has_error
+        except textparse.ParserUnavailable:
+            return False
 
     if not _candidate(unit) or unit.path not in _ordered(package) and not (_name(unit.path).endswith(_PLAIN) and _says_so(unit.text)):
         return []
@@ -127,9 +141,9 @@ def sources(unit: TextFile, package: Package) -> list[Source]:
     found = list(textmap._make(unit.path, _SHELL, whole, 1, meter))
     calm, rest = [""] * len(rows), [""] * len(rows)
     spilled: dict[int, list[str]] = {}
-    left = textmap.MAX_APART
+    left = _MOST_APART
     for row, text in _pieces(rows):
-        if not calm[row] and textmap._closed(text):
+        if not calm[row] and stands_alone(text):
             lines = text.split("\n")
             calm[row:row + len(lines)] = lines
         elif left > 0:
@@ -158,6 +172,8 @@ def _pieces(rows: list[list[str]]) -> Iterator[tuple[int, str]]:
             elif row != ends:  # the command goes on from an earlier row
                 held.append("\n" * (row - ends))
             else:  # a shell takes the backslash and the end of the row away; here both stand in one row
+                if (alone := _as_a_command(part)).strip():  # a comment or a blank behind the backslash ends the command after all
+                    yield row, alone
                 held[-1] = held[-1].rstrip()[:-1]
                 held.append(" ")
             held.append(part if held else _as_a_command(part))
